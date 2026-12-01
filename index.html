@@ -3,51 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="theme-color" content="#173e36">
   <title>月累計工時查詢</title>
-  <style>
-    :root { color-scheme: light; --green:#173e36; --ink:#212d29; --muted:#55645e; }
-    * { box-sizing:border-box; }
-    body { margin:0; color:var(--ink); background:#f5f5ee; font:16px/1.65 "Source Sans 3","Microsoft JhengHei","PingFang TC",sans-serif; }
-    main { max-width:1050px; min-height:92svh; margin:auto; padding:clamp(20px,6vw,70px); display:grid; align-content:center; }
-    article { overflow:hidden; display:grid; grid-template-columns:minmax(0,1.6fr) minmax(190px,0.8fr); background:#fffef8; border:1px solid #cdd4c9; border-radius:22px; }
-    .content { padding:clamp(28px,5.5vw,64px); }
-    h1 { margin:0 0 16px; color:var(--green); font-size:clamp(30px,5vw,48px); line-height:1.3; letter-spacing:-.035em; }
-    p { margin:0 0 30px; color:var(--muted); }
-    .action { display:inline-flex; align-items:center; justify-content:center; gap:15px; padding:11px 22px; border-radius:8px; background:var(--green); color:white; font-weight:700; text-decoration:none; }
-    .action:hover { background:#24564a; }
-    .action:focus-visible { outline:3px solid #bc7300; outline-offset:4px; }
-    .hint { color:var(--muted); margin:12px 0 0; font-size:14px; }
-    dl { display:grid; gap:10px; margin:28px 0 0; padding-top:20px; border-top:1px solid #d6dbd1; }
-    dl div { display:flex; align-items:baseline; gap:14px; }
-    dt { flex:none; color:var(--green); font-weight:700; }
-    dd { margin:0; color:var(--muted); }
-    .motif { min-height:180px; position:relative; isolation:isolate; overflow:hidden; background:#173e36; display:grid; place-items:center; }
-    .motif::before { content:""; position:absolute; inset:0; z-index:-1; opacity:.35; background-image:linear-gradient(#47715e 1px,transparent 1px),linear-gradient(90deg,#47715e 1px,transparent 1px); background-size:34px 34px; }
-    .clock { position:relative; width:112px; height:112px; border:2px solid #dae8d9; border-radius:50%; box-shadow:0 0 0 9px #24483d; background:#20483c; }
-    .clock::before,.clock::after { content:""; position:absolute; bottom:50%; left:50%; border-radius:8px; transform-origin:bottom center; }
-    .clock::before { width:4px; height:34px; background:#e3e8ce; transform:translateX(-50%) rotate(28deg); }
-    .clock::after { width:5px; height:25px; background:#dbac63; transform:translateX(-50%) rotate(118deg); }
-    @media(max-width:620px) { article { grid-template-columns:1fr; } .motif { grid-row:1; min-height:104px; } .clock { transform:scale(.57); } main { min-height:88svh; } }
-    @media print { body { background:white; } .motif { display:none; } article { display:block; } }
-  </style>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
 </head>
 <body>
   <main>
-    <article aria-labelledby="title">
-      <section class="content">
-        <h1 id="title">月累計工時查詢</h1>
-        <p>使用登記的 Google 帳號，查詢截至週末的應上班時數、實際工時及加班加成。</p>
-        <a class="action" href="https://drive.google.com/drive/search?q=title%3A%E8%A8%BA%E6%89%80%E6%9C%88%E7%B4%AF%E8%A8%88%E5%B7%A5%E6%99%82%E6%9F%A5%E8%A9%A2">前往 Google 雲端硬碟查詢 <span aria-hidden="true">→</span></a>
-        <p class="hint">登入後，開啟分享給你的查詢表。若找不到，請確認目前使用的 Google 帳號。</p>
-        <dl>
-          <div><dt>員工</dt><dd>查詢自己的累計工時</dd></div>
-          <div><dt>管理者</dt><dd>查詢全員的累計工時</dd></div>
-        </dl>
-      </section>
-      <div class="motif" aria-hidden="true"><span class="clock"></span></div>
-    </article>
+    <header>
+      <span class="clock" aria-hidden="true"></span>
+      <h1>月累計工時查詢</h1>
+    </header>
+    <section class="access" aria-label="工時查詢">
+      <p id="notice" role="status" aria-live="polite">正在準備查詢入口。</p>
+      <div class="actions">
+        <button id="login" type="button" hidden>使用 Google 帳號登入</button>
+        <button id="refresh" type="button" hidden>重新整理</button>
+        <button id="logout" type="button" class="secondary" hidden>登出</button>
+      </div>
+      <div class="fallback">
+        <a id="drive" href="https://drive.google.com/drive/search?q=title%3A%E8%A8%BA%E6%89%80%E6%9C%88%E7%B4%AF%E8%A8%88%E5%B7%A5%E6%99%82%E6%9F%A5%E8%A9%A2">前往 Google 雲端硬碟查詢 <span aria-hidden="true">↗</span></a>
+        <span>請使用診所登記的 Google 帳號。</span>
+      </div>
+      <noscript>瀏覽器須啟用 JavaScript 才能在本頁查詢。你也可以使用上方的雲端硬碟連結。</noscript>
+    </section>
+    <section id="report" aria-label="工時核對結果" hidden></section>
   </main>
 </body>
 </html>

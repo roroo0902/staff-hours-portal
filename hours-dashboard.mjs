@@ -44,8 +44,12 @@ function pending(row) {
   return row.pendingDays !== 0 || /待|缺|暫|未/.test(row.status);
 }
 
+function hasTimeComponents(row) {
+  return known(row?.actual) && known(row?.premium);
+}
+
 function total(row) {
-  if (!row || !known(row.actual) || !known(row.premium)) return null;
+  if (!hasTimeComponents(row)) return null;
   if (Number.isSafeInteger(row.totalSeconds) && row.totalSeconds >= 0) {
     return { value: amount(row.totalSeconds / 3600), detail: clockDuration(row.totalSeconds) };
   }
@@ -54,6 +58,32 @@ function total(row) {
     return { value, detail: value + ' 小時' };
   }
   return null;
+}
+
+export function overviewDuration(seconds, fallbackHours) {
+  const exact = Number.isSafeInteger(seconds) && seconds >= 0;
+  if (!exact && !known(fallbackHours)) return null;
+  // Round the whole duration first so that 59 minutes 30 seconds carries into the next hour.
+  const totalMinutes = Math.round(exact ? seconds / 60 : fallbackHours * 60);
+  if (!Number.isSafeInteger(totalMinutes)) return null;
+  return { hours: Math.floor(totalMinutes / 60), minutes: totalMinutes % 60, approximate: !exact };
+}
+
+function durationCell(duration, label, className, noValue, state) {
+  const cell = node('td', null, className);
+  cell.dataset.label = label;
+  if (!duration) {
+    cell.textContent = noValue;
+    return cell;
+  }
+  if (state) cell.append(node('small', state, 'cell-state'), ' ');
+  if (duration.approximate) cell.append('約 ');
+  const clock = node('span', null, 'overview-duration');
+  clock.append(node('b', duration.hours), ' ', node('small', '小時'), ' ',
+    node('b', String(duration.minutes).padStart(2, '0')), ' ', node('small', '分'));
+  cell.append(clock);
+  if (!duration.hours && !duration.minutes) cell.classList.add('zero-duration');
+  return cell;
 }
 
 function gapMinutes(row) {
@@ -209,8 +239,8 @@ export function renderDashboard(host, data, isActive) {
         const th = node('th', label);
         if (grouped) {
           th.colSpan = 2; th.scope = 'colgroup';
-          for (const unit of ['合計（小時）', '缺口（分鐘）']) {
-            const metric = node('th', unit); metric.scope = 'col'; units.append(metric);
+          for (const label of ['打卡＋加成合計', '排班缺口']) {
+            const metric = node('th', label); metric.scope = 'col'; units.append(metric);
           }
         } else { th.rowSpan = 2; th.scope = 'col'; }
         group.append(th);
@@ -225,14 +255,11 @@ export function renderDashboard(host, data, isActive) {
         name.append(link); line.append(name);
         const weekly = row.weeks?.find(item => item.week === selected);
         for (const [prefix, entry] of [['本月', row], ['本週', weekly]]) {
-          const absent = week?.future ? '未到期' : week ? '待核' : '—';
-          const sum = total(entry);
-          const totalCell = node('td', entry ? (sum ? sum.value : '待核') : absent, 'total-cell');
-          totalCell.dataset.label = prefix + '合計（小時）';
-          if (sum && pending(entry)) totalCell.append(node('small', ' 暫計', 'cell-state'));
-          const gap = node('td', entry ? (gapMinutes(entry) ?? '待核') : absent, 'gap-cell');
-          gap.dataset.label = prefix + '缺口（分鐘）';
-          if (entry?.gap?.estimated) gap.prepend(node('small', '暫估 ', 'cell-state'));
+          const absent = entry ? '待核' : week?.future ? '未到期' : week ? '待核' : '—';
+          const sum = hasTimeComponents(entry) ? overviewDuration(entry.totalSeconds, entry.totalHours) : null;
+          const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent, sum && pending(entry) ? '暫計' : '');
+          const gapTime = overviewDuration(entry?.gap?.seconds, entry?.gap?.hours);
+          const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', absent, entry?.gap?.estimated ? '暫估' : '');
           if (entry?.gap?.hours > 0) gap.classList.add('has-gap');
           line.append(totalCell, gap);
         }
@@ -255,7 +282,7 @@ export function renderDashboard(host, data, isActive) {
     }
     updateTable();
     content.append(head, wrap, node('p', (weeks.length ? '' : '目前沒有每週明細。') +
-      '排班缺口按同期應上與實際打卡計算，加班加成另計入合計。', 'note'));
+      '工時四捨五入至整分鐘。排班缺口按同期應上與實際打卡計算，加班加成另計入合計。', 'note'));
     page.replaceChildren(content);
   }
 

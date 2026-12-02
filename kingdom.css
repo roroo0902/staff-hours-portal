@@ -470,6 +470,15 @@
 .hours-dashboard .overview-table .has-gap, .hours-dashboard .overview-table .has-pending { color: #855518; font-weight: 650; }
 .hours-dashboard .overview-table .has-pending { background: #fff5da; }
 .overview-table .cell-state { display: inline-block; padding: 1px 4px; background: #fff0cb; border-radius: 3px; color: #805011; font-size: .76rem; font-weight: 600; }
+.overview-duration { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.overview-duration b { font-weight: 650; }
+.overview-duration small { color: #536a72; font-size: .76rem; font-weight: 500; }
+.hours-dashboard .overview-table .zero-duration .overview-duration { color: #647680; font-size: .96rem; }
+.hours-dashboard .overview-table .zero-duration .overview-duration b { font-weight: 500; }
+@media (min-width: 841px) and (max-width: 1050px) {
+  .hours-dashboard .overview-table :is(th, td) { padding-inline: 7px; }
+  .hours-dashboard .overview-table .total-cell { font-size: 1.04rem; }
+}
 .hours-dashboard .staff-link { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 2px 4px; background: none; border: 0; border-radius: 3px; color: #254c63; font-weight: 700; text-align: left; }
 .staff-link::after { content: "›"; color: #6f8490; }
 .staff-link:hover { text-decoration: underline; }

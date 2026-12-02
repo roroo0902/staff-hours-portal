@@ -31,10 +31,15 @@ export function leaveFixture(role = 'employee') {
   });
   const history=[['姓名','月份','資料種類','假別','月結天數','日期','登錄分鐘','核對狀態']];
   for (const n of people) for (const m of ['2026/11','2026/04']) {
+    const summary = m === '2026/11' ? ['1.5','0','0','0','0','0'] : ['9','','1','0.125','','1'];
     ['特休','病假','事假','公喪假','產假育嬰假','其他假期'].forEach((label,i)=>{
-      history.push([n,m,'月結',label,i===0?(m==='2026/11'?'1.5':'9'):(m==='2026/11'?'0':'')]);
+      history.push([n,m,'月結',label,summary[i]]);
     });
     history.push([n,m,'登錄','特休','',m+'/10',m==='2026/11'?'720':'240','已登錄']);
+    if (m === '2026/04') {
+      history.push([n,m,'登錄','公喪假','',m+'/11','61.5','已登錄'],
+        [n,m,'登錄','其他假期','',m+'/12','','待核對']);
+    }
   }
   return {name, month, history, register:[registerColumns, ...rows.filter(row => names.has(row[0]))].map(row => [...row])};
 }

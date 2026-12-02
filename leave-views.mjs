@@ -40,25 +40,35 @@ function annualBlock(row, personal) {
   const card = el('div', null, personal ? 'lv-hero' : 'lv-item');
   const head = el('div', null, 'lv-line');
   head.append(el('strong', personal ? '剩餘特休' : '特休'));
-  const amount = key => old && (!annual || old.asOf===annual.asOf) ? eightHourDays(old[key]) : days(annual?.[key]);
+  const useMinutes = old && (!annual || old.asOf === annual.asOf);
+  const source = useMinutes ? old : annual;
+  const amount = key => useMinutes ? eightHourDays(old[key]) : days(annual?.[key]);
   const number = annual || old ? amount('remaining') : '尚未同步';
   const balance = el('strong', (personal || number === '尚未同步' || number.includes('待') ? '' : '剩 ') + number, personal ? 'lv-number' : 'lv-balance');
-  if (personal) card.append(head, balance);
+  const summary = personal ? el('div', null, 'lv-allowance') : card;
+  if (personal) { summary.append(head, balance); card.append(summary); }
   else { head.append(balance); card.append(head); }
   if (annual || old) {
     const used = amount('used');
     const quota = amount('entitlement');
-    card.append(el('p', '已休 ' + used + '／本期共 ' + quota, 'lv-sub'));
-    if (annual) appendStatus(card, annual);
-    const expiry = annual ? annual.end : old?.expires;
-    card.append(el('p', '特休到期 ' + (expiry || '待核對'), 'lv-sub'));
-    if (personal && old && (!annual || (annual.asOf && annual.asOf === old.asOf))) {
-      const detail = el('details', null, 'lv-disclosure');
-      detail.append(el('summary', '查看特休明細'), el('p', '本期起日 ' + (old.start || '待核對')),
-        el('p', '本期額度 ' + amount('entitlement')), el('p', '已休 ' + amount('used')),
-        el('p', '剩餘可休 ' + amount('remaining')));
-      card.append(detail);
+    summary.append(el('p', '已休 ' + used + '／本期共 ' + quota, 'lv-sub'));
+    if (personal && Number.isFinite(source.used) && Number.isFinite(source.entitlement) &&
+        source.entitlement > 0 && source.used >= 0 && source.used <= source.entitlement &&
+        (!annual || annual.status === '已核對')) {
+      const meter = el('progress', null, 'lv-usage');
+      meter.max = source.entitlement;
+      meter.value = source.used;
+      meter.setAttribute('aria-hidden', 'true');
+      summary.append(meter);
     }
+    if (annual) appendStatus(summary, annual);
+    const expiry = annual ? annual.end : old?.expires;
+    if (personal) {
+      const period = el('div', null, 'lv-period');
+      period.append(el('span', '特休到期'), el('strong', expiry || '待核對'),
+        el('span', '本期起日 ' + ((annual ? annual.start : old.start) || '待核對')));
+      card.append(period);
+    } else card.append(el('p', '特休到期 ' + (expiry || '待核對'), 'lv-sub'));
   }
   return card;
 }
@@ -133,29 +143,87 @@ function registerNotice(status) {
   return {missing:'其他假別明細尚未同步。', invalid:'假別明細待核對，請聯絡管理者。', unavailable:'目前無法讀取假別明細，請稍後重新整理。'}[status] ?? '';
 }
 
+function durationLabel(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor(seconds / 60) % 60;
+  const secs = seconds % 60;
+  return [hours && hours + ' 小時', mins && mins + ' 分', secs && secs + ' 秒'].filter(Boolean).join(' ') || '0 小時';
+}
+
+function monthlyComparison(record, category, entries) {
+  const daysUsed = record.days[category];
+  const incomplete = entries.some(entry => entry.minutes == null || entry.status === '待核對');
+  const unclassified = record.entries.some(entry => entry.category === '假別待核');
+  const logged = entries.reduce((sum, entry) => sum + (entry.minutes ?? 0), 0);
+  let state = '待核對';
+  let difference = '待核對';
+  if (daysUsed == null) {
+    state = '尚無月結資料';
+    difference = '—';
+  } else if (!incomplete && !unclassified) {
+    if (entries.length) {
+      const delta = logged - daysUsed * 480;
+      const seconds = Math.round(Math.abs(delta) * 60);
+      difference = seconds ? (delta < 0 ? '少 ' : '多 ') + durationLabel(seconds) : '0 小時';
+      if (!seconds) state = '與月結相符';
+    } else {
+      state = daysUsed === 0 ? '月結 0 天' : '缺逐日紀錄';
+      difference = '—';
+    }
+  }
+  const heading = el('div', null, 'mh-compare-title');
+  const tone = state === '與月結相符' ? 'mh-match' : ['待核對', '缺逐日紀錄'].includes(state) ? 'mh-review' : 'mh-neutral';
+  heading.append(el('h4', category + '核對'), el('span', state, 'mh-status ' + tone));
+  const totals = el('dl', null, 'mh-metrics');
+  const loggedLabel = !entries.length ? '無紀錄' : incomplete ? '待核對' : durationLabel(Math.round(logged * 60));
+  for (const [label, value] of [['月結天數', daysUsed == null ? '未填' : days(daysUsed)], ['逐日登錄', loggedLabel], ['登錄比月結', difference]]) {
+    const fact = el('div');
+    fact.append(el('dt', label), el('dd', value));
+    totals.append(fact);
+  }
+  return [heading, totals];
+}
+
 function monthlyRecords(history) {
   const section=el('section',null,'mh-history');
-  const label=el('label','查詢月份 ', 'mh-month'), select=el('select');
+  const toolbar = el('div', null, 'mh-month');
+  const label = el('label', '查詢月份'), select = el('select');
+  select.id = 'leave-history-month';
+  label.htmlFor = select.id;
+  const previous = el('button', '‹', 'mh-step'), next = el('button', '›', 'mh-step');
+  previous.type = next.type = 'button';
+  previous.setAttribute('aria-label', '上一個有紀錄的月份');
+  next.setAttribute('aria-label', '下一個有紀錄的月份');
   for (const {month} of history) {
     const [year,m]=month.split('/');
     const option=el('option',year+' 年 '+Number(m)+' 月'); option.value=month; select.append(option);
   }
-  label.append(select);
+  toolbar.append(label, previous, select, next);
+  const comparison = el('section', null, 'mh-compare');
+  comparison.setAttribute('aria-live', 'polite');
+  comparison.setAttribute('aria-atomic', 'true');
   const columns=el('div',null,'mh-columns');
-  section.append(label,columns);
+  section.append(toolbar,comparison,columns);
   let active='特休', expanded=false;
   function render() {
-    const record=history.find(r=>r.month===select.value);
+    const index = select.selectedIndex;
+    const record = history[index];
+    previous.disabled = index === history.length - 1;
+    next.disabled = index === 0;
     const items=el('section',null,'mh-summary'), detail=el('section',null,'mh-detail');
     items.append(el('h4','月結紀錄'));
     const head=el('div',null,'mh-row mh-row-head');
     head.append(...['假別','月結天數','折算時數'].map(t=>el('span',t))); items.append(head);
     const categories=record.entries.some(e=>e.category==='假別待核')?[...monthlyCategories,'假別待核']:monthlyCategories;
+    if (!categories.includes(active)) active = '特休';
+    const entries = record.entries.filter(e => e.category === active);
+    comparison.replaceChildren(...monthlyComparison(record, active, entries));
     let other=0;
     for (const category of categories) {
       const d=record.days[category], b=el('button',null,'mh-row'); b.type='button';
       if (category!=='特休' && !d && !record.entries.some(r=>r.category===category)) {
-        other++; if (!expanded) b.classList.add('mh-secondary');
+        if (category !== active || expanded) other++;
+        if (!expanded && category !== active) b.classList.add('mh-secondary');
       }
       b.setAttribute('aria-label','查看'+category+'逐日明細'); b.setAttribute('aria-pressed',String(category===active));
       b.append(el('span',category),el('span',d==null?'未填':days(d)),el('span',d==null?'—':dayFormat.format(d*8)+' 小時'));
@@ -165,21 +233,17 @@ function monthlyRecords(history) {
     if(other) {
       const more=el('button',expanded?'收合其他假別':'展開其他 '+other+' 項假別','mh-more'); more.type='button';
       more.setAttribute('aria-expanded',String(expanded));
-      more.onclick=()=>{expanded=!expanded;if(!expanded) active='特休';render();columns.querySelector('.mh-more')?.focus();};
+      more.onclick=()=>{expanded=!expanded;render();columns.querySelector('.mh-more')?.focus();};
       items.append(more);
     }
-    const entries=record.entries.filter(e=>e.category===active), d=record.days[active];
-    const uncertain=entries.some(e=>e.status==='待核對'||e.minutes==null)||record.entries.some(e=>e.category==='假別待核');
-    const logged=entries.reduce((sum,e)=>sum+(e.minutes??0),0);
-    let state='待核對';
-    if(d==null) state='尚無月結資料';
-    else if(!uncertain && entries.length && Math.abs(d*480-logged)<1/120) state='與月結相符';
-    else if(!uncertain && !entries.length && d===0) state='月結 0 天';
-    detail.append(el('h4',active+'逐日明細'),el('span',state,'mh-status'+(state==='待核對'?' mh-review':'')));
+    detail.append(el('h4',active+'逐日明細'));
     if(entries.length) {
       const list=el('ul',null,'mh-entries');
       for (const e of entries) {
-        const line=el('li'); line.append(el('span',e.date),el('strong',e.minutes==null?'時數待核對':dayFormat.format(e.minutes/60)+' 小時'));
+        const line=el('li');
+        const amount = el('strong', e.minutes == null ? '時數待核對' : durationLabel(Math.round(e.minutes * 60)));
+        if (e.minutes != null && e.status === '待核對') amount.append(' ', el('span', '待核對', 'lv-state'));
+        line.append(el('span',e.date), amount);
         list.append(line);
       }
       detail.append(list);
@@ -191,7 +255,14 @@ function monthlyRecords(history) {
     const selected=[...columns.querySelectorAll('.mh-row[aria-pressed]')].find(b=>b.getAttribute('aria-label')==='查看'+category+'逐日明細');
     selected?.focus({preventScroll:true});
   }
-  select.onchange=()=>{active='特休';expanded=false;render();};
+  select.onchange=()=>{expanded=false;render();};
+  function step(offset, button) {
+    select.selectedIndex += offset;
+    select.onchange();
+    if (button.disabled) select.focus({preventScroll:true});
+  }
+  previous.onclick = () => step(1, previous);
+  next.onclick = () => step(-1, next);
   render();
   return section;
 }
@@ -208,11 +279,13 @@ export function personalLeaveView(row, status, historyStatus) {
   tabs.setAttribute('role','group'); tabs.setAttribute('aria-label','已登錄假別檢視');
   const monthly=el('button','每月紀錄'), cases=el('button','案件與留停');
   monthly.type=cases.type='button';
+  let historyPanel;
   function showMonthly(show) {
     monthly.setAttribute('aria-pressed',String(show)); cases.setAttribute('aria-pressed',String(!show));
     if (show) {
       const empty=historyStatus==='invalid'?'每月紀錄待核對。':historyStatus==='unavailable'?'目前無法讀取每月紀錄。':'尚無每月紀錄。';
-      content.replaceChildren(history.length?monthlyRecords(history):el('p',empty,'lv-empty'));
+      historyPanel ??= history.length ? monthlyRecords(history) : el('p', empty, 'lv-empty');
+      content.replaceChildren(historyPanel);
     } else {
       const blocks=registeredBlocks(row);
       content.replaceChildren(...(blocks.length?blocks:[el('p',registerNotice(status)||'目前沒有其他假別登錄。','lv-empty')]));
@@ -267,6 +340,7 @@ export function leaveOverviewView(data, filters, on, openPerson) {
       const card = el('article', null, 'lv-person');
       const control = el('button', row.name, 'lv-person-link');
       control.type = 'button'; control.setAttribute('aria-label', '查看' + row.name + '的假別');
+      control.append(el('span', row.monthlyHistory?.length ? '查看每月紀錄' : '查看假別', 'lv-open-label'));
       on(control, 'click', () => openPerson(row));
       card.append(control);
       if (dates.size > 1) card.append(el('p', '結算至 ' + (settlement(row) || '待核對'), 'lv-item lv-sub'));

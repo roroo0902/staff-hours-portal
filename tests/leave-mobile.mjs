@@ -35,7 +35,7 @@ async function main(role,width) {
       }
       if (url.href === 'https://accounts.google.com/gsi/client') {
         return route.fulfill({contentType:'text/javascript',body:`window.google={accounts:{oauth2:{
-          initTokenClient(o){return {requestAccessToken(){o.callback({access_token:"fixture",expires_in:60,scope:o.scope})}}},
+          initTokenClient(o){return {requestAccessToken(){o.callback({access_token:"fixture",expires_in:3600,scope:o.scope})}}},
           hasGrantedAllScopes(){return true}
         }}};`});
       }
@@ -59,7 +59,12 @@ async function main(role,width) {
     const report = page.locator('#report');
     assert.deepEqual(requested,["'工時核對'!A1:AC","'假別明細'!A1:L","'每月紀錄'!A1:H"]);
     const layout = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth === innerWidth &&
-      [...document.querySelectorAll('.lv-body,.lv-item,.lv-person,.lv-options')].every(n => n.scrollWidth<=n.clientWidth+1)));
+      [...document.querySelectorAll('.lv-body,.lv-item,.lv-person,.lv-options,.mh-history,.mh-metrics,.mh-summary,.mh-detail')].every(n => n.scrollWidth<=n.clientWidth+1)));
+    const comparison = report.locator('.mh-compare');
+    async function checkComparison(state, facts) {
+      assert.equal(await comparison.locator('.mh-status').innerText(), state);
+      assert.deepEqual(await comparison.locator('dd').allTextContents(), facts);
+    }
     await layout();
     if (role==='admin') {
       await page.getByRole('heading',{name:'全員假別總覽'}).waitFor();
@@ -70,20 +75,41 @@ async function main(role,width) {
       await select.selectOption('產假'); await page.getByText('沒有符合條件的紀錄。').waitFor();
       await input.fill(''); await page.getByRole('button',{name:'查看小晴的假別'}).click();
       await page.getByRole('heading',{name:'小晴的假別'}).waitFor();
-      await report.getByText('與月結相符',{exact:true}).waitFor();
+      await checkComparison('與月結相符', ['1.5 天', '12 小時', '0 小時']);
+      await report.getByRole('button',{name:'上一個有紀錄的月份'}).click();
+      await checkComparison('待核對', ['9 天', '4 小時', '少 68 小時']);
+      await layout();
+      if (screenshots) await report.screenshot({path:join(tmpdir(), 'leave-month-admin-'+width+'.png')});
       await report.getByRole('button',{name:'案件與留停'}).click();
       assert.match(await report.innerText(),/2026\/11\/02 至 2026\/12\/27/);
       await page.getByRole('button',{name:'‹ 假別總覽'}).click();
       assert.equal(await select.inputValue(),'產假');
     } else {
       await page.getByRole('heading',{name:'小禾的假別'}).waitFor();
-      await report.getByText('與月結相符',{exact:true}).waitFor();
-      await report.getByLabel('查詢月份').selectOption('2026/04');
-      await report.locator('.mh-status').filter({hasText:'待核對'}).waitFor();
+      await checkComparison('與月結相符', ['1.5 天', '12 小時', '0 小時']);
+      assert.equal(await report.locator('.lv-usage').evaluate(m => m.value / m.max), 0.5);
+      const earlier = report.getByRole('button',{name:'上一個有紀錄的月份'});
+      const later = report.getByRole('button',{name:'下一個有紀錄的月份'});
+      assert.ok(await later.isDisabled());
+      await earlier.click();
+      assert.equal(await report.getByLabel('查詢月份').inputValue(), '2026/04');
+      assert.ok(await earlier.isDisabled());
+      await checkComparison('待核對', ['9 天', '4 小時', '少 68 小時']);
+      if (screenshots) await report.screenshot({path:join(tmpdir(), 'leave-month-employee-'+width+'.png')});
       assert.match(await report.locator('.mh-detail').innerText(),/2026.04.10/);
+      await report.getByRole('button',{name:'查看公喪假逐日明細'}).click();
+      await checkComparison('待核對', ['0.125 天', '1 小時 1 分 30 秒', '多 1 分 30 秒']);
+      await report.getByRole('button',{name:'查看其他假期逐日明細'}).click();
+      await checkComparison('待核對', ['1 天', '待核對', '待核對']);
+      await report.getByRole('button',{name:'查看事假逐日明細'}).click();
+      await checkComparison('缺逐日紀錄', ['1 天', '無紀錄', '—']);
       if(width<=560) await report.getByRole('button',{name:/展開其他/}).click();
       await report.getByRole('button',{name:'查看病假逐日明細'}).click();
-      await report.getByText('尚無月結資料',{exact:true}).waitFor();
+      await checkComparison('尚無月結資料', ['未填', '無紀錄', '—']);
+      await later.click();
+      await checkComparison('月結 0 天', ['0 天', '無紀錄', '—']);
+      await report.getByLabel('查詢月份').selectOption('2026/04');
+      await checkComparison('尚無月結資料', ['未填', '無紀錄', '—']);
       await layout();
       await report.getByRole('button',{name:'案件與留停'}).click();
       const text=await report.innerText();
@@ -95,6 +121,9 @@ async function main(role,width) {
       if (screenshots && width===390) await report.screenshot({path:join(tmpdir(),'leave-employee-fixture.png')});
       await page.locator('.lv-disclosure summary').filter({hasText:'登錄明細'}).click();
       assert.match(await report.innerText(),/C-0001/); await layout();
+      await report.getByRole('button',{name:'每月紀錄',exact:true}).click();
+      assert.equal(await report.getByLabel('查詢月份').inputValue(), '2026/04');
+      await checkComparison('尚無月結資料', ['未填', '無紀錄', '—']);
       await page.getByRole('button',{name:'我的工時'}).click();
       await page.getByRole('heading',{name:'小禾的工時地圖'}).waitFor();
       assert.match(await report.locator('.leave-balances').innerText(),/5 天/);

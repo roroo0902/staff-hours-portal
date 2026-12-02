@@ -1,4 +1,4 @@
-import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=monthly-leave-1';
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-layout-2';
 import { eightHourDays } from './leave-categories.mjs?v=monthly-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });

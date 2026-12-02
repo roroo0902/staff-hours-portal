@@ -57,6 +57,11 @@ async function main(role,width) {
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
     await page.getByRole('button',{name:role==='admin'?'假別總覽':'我的假別',exact:true}).click();
     const report = page.locator('#report');
+    const refresh = await page.locator('#refresh').evaluate(button => ({
+      color: getComputedStyle(button).color, height: button.getBoundingClientRect().height
+    }));
+    assert.equal(refresh.color, 'rgb(255, 255, 255)');
+    if (width <= 650) assert.ok(refresh.height >= 44);
     assert.deepEqual(requested,["'工時核對'!A1:AC","'假別明細'!A1:L","'每月紀錄'!A1:H"]);
     const layout = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth === innerWidth &&
       [...document.querySelectorAll('.lv-body,.lv-item,.lv-person,.lv-options,.mh-history,.mh-metrics,.mh-summary,.mh-detail')].every(n => n.scrollWidth<=n.clientWidth+1)));

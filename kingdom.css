@@ -111,7 +111,7 @@
   font-weight: 750;
   line-height: 1.35;
 }
-.kingdom .actions #refresh { background: #22664c; }
+.kingdom .actions #refresh { background: #22664c; color: #fff; }
 .kingdom .actions #login.switch { background: #e5f3fa; color: var(--night); }
 .kingdom .actions .secondary { background: #fff8e6; color: var(--night); }
 .kingdom .actions button:enabled:hover { filter: brightness(1.06); }
@@ -549,6 +549,7 @@
   .kingdom.has-report .portal { width: calc(100% - 16px); margin-top: 8px; }
   .has-report .access .account { flex-wrap: wrap; gap: 5px; }
   .has-report .access .actions { flex-wrap: wrap; }
+  .has-report .access .actions button { min-height: 44px; }
   .dashboard-bar, .dashboard-nav { padding-inline: 14px; }
   .hours-dashboard .personal-cover { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
   .cover-title { padding: 12px 4px 12px 14px; }

@@ -354,47 +354,17 @@
 .game-scene {
   position: relative;
   align-self: end;
-  isolation: isolate;
-  overflow: hidden;
   width: 100%;
-  aspect-ratio: 240 / 104;
-  background: url("./assets/game/background.png") center / 100% 100% no-repeat;
+  aspect-ratio: 816 / 430;
+}
+.game-scene img {
+  display: block;
+  width: 100%;
+  height: auto;
   image-rendering: pixelated;
 }
-.game-scene img { display: block; height: auto; image-rendering: pixelated; }
-.game-scene > * { position: absolute; pointer-events: none; }
-.game-player { left: 44.5833%; top: 57.6923%; width: 10.8333%; aspect-ratio: 26 / 32; transform-origin: center bottom; }
-.game-player img { position: absolute; inset: 0; width: 100%; }
-.game-player .game-jump { opacity: 0; }
-.game-goomba { left: 67.1%; bottom: 11.5385%; width: 5.2%; }
-.game-block { left: 46.25%; top: 21.1538%; width: 7.5%; }
-.game-coin { left: 47.9167%; top: 24.0385%; width: 4.1667%; opacity: 0; z-index: -1; }
-.game-scene.is-playing .game-player { animation: hours-jump 960ms linear; }
-.game-scene.is-playing .game-idle { --rest: 1; --air: 0; animation: hours-pose 960ms steps(1, end); }
-.game-scene.is-playing .game-jump { --rest: 0; --air: 1; animation: hours-pose 960ms steps(1, end); }
-.game-scene.is-playing .game-block { animation: hours-bump 960ms linear; }
-.game-scene.is-playing .game-coin { animation: hours-coin 960ms linear; }
-@keyframes hours-jump {
-  0%, 72%, 100% { transform: none; }
-  8% { transform: scale(1.06, .91); animation-timing-function: cubic-bezier(.25, .75, .45, 1); }
-  32% { transform: translateY(-62.5%); animation-timing-function: ease-out; }
-  36% { transform: translateY(-67%); animation-timing-function: ease-in; }
-  65% { transform: scale(1.06, .92); }
-}
-@keyframes hours-pose { 0%, 65%, 100% { opacity: var(--rest); } 10%, 64% { opacity: var(--air); } }
-@keyframes hours-bump { 0%, 32%, 58%, 100% { transform: none; } 40% { transform: translateY(-26%); } 52% { transform: translateY(3%); } }
-@keyframes hours-coin {
-  0%, 32%, 91%, 100% { opacity: 0; transform: none; }
-  33% { opacity: 1; transform: none; animation-timing-function: ease-out; }
-  50% { opacity: 1; transform: translateY(-157%) scaleX(.49); }
-  60% { opacity: 1; transform: translateY(-184%); animation-timing-function: ease-in; }
-  75% { opacity: 1; transform: translateY(-135%) scaleX(.53); }
-  90% { opacity: 1; transform: translateY(-3%); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .game-scene.is-playing :is(.game-player, .game-idle, .game-jump, .game-block, .game-coin) { animation: none; }
-  .game-scene.is-playing .game-coin { opacity: 1; transform: translateY(-155%); }
-}
+.game-scene .game-playback { position: absolute; inset: 0; }
+.game-scene .game-playback[hidden] { display: none; }
 
 .dashboard-body { padding: 22px clamp(16px, 3.5vw, 42px); }
 .month-card, .week-card {

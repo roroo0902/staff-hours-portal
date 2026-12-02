@@ -1,5 +1,5 @@
 import { config } from './portal-config.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=mobile-overtime-1';
+import { renderDashboard } from './hours-dashboard.mjs?v=overtime-gif-1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=milestones-1';
 
 const notice = document.getElementById('notice');

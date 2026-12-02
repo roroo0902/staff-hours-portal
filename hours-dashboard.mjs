@@ -140,11 +140,40 @@ function scene() {
   const stage = node('div', null, 'game-scene');
   stage.setAttribute('role', 'img');
   stage.setAttribute('aria-label', '瑪利歐站在問號磚下，前方有栗寶寶。');
-  const player = node('span', null, 'game-player');
-  player.append(image(game + 'mario-idle.png', 'game-idle'), image(game + 'mario-jump.png', 'game-jump'));
-  stage.append(image(game + 'coin.png', 'game-coin'), image(game + 'question-block.png', 'game-block'),
-    image(game + 'goomba.png', 'game-goomba'), player);
+  stage.append(image(game + 'overtime-idle.png'));
   return stage;
+}
+
+async function playOvertime(stage) {
+  if (stage.querySelector('.game-playback')) return;
+  const playback = node('img', null, 'game-playback');
+  playback.alt = '';
+  playback.hidden = true;
+  stage.append(playback);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let clipUrl;
+  try {
+    if (reducedMotion) {
+      playback.src = game + 'overtime-still.png';
+    } else {
+      const response = await fetch(game + 'overtime.gif', { cache: 'force-cache' });
+      if (!response.ok) throw new Error('Could not load overtime animation');
+      const clip = await response.blob();
+      if (!stage.isConnected) return;
+      // A fresh URL restarts the one-shot GIF even when its bytes are cached.
+      clipUrl = URL.createObjectURL(clip);
+      playback.src = clipUrl;
+    }
+    await playback.decode();
+    if (!stage.isConnected) return;
+    playback.hidden = false;
+    await new Promise(resolve => setTimeout(resolve, reducedMotion ? 1600 : 7000));
+  } catch (error) {
+    console.warn('Overtime animation unavailable', error);
+  } finally {
+    playback.remove();
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+  }
 }
 
 function monthStat(label, value, unit, badge, formula) {
@@ -356,18 +385,11 @@ export function renderDashboard(host, data, isActive) {
     if (weeks.length) card.append(route, detail);
     else card.append(node('p','目前沒有每週明細。','note'));
     const actions = node('div', null, 'game-actions');
-    let timer;
-    function playOvertime() {
-      clearTimeout(timer); stage.classList.remove('is-playing');
-      stage.getBoundingClientRect();
-      stage.classList.add('is-playing');
-      timer = setTimeout(() => stage.classList.remove('is-playing'), 1050);
-    }
     function overtimeButton() {
       const control = button('', 'overtime-button');
-      control.setAttribute('aria-label','加班（播放頂磚動畫）');
+      control.setAttribute('aria-label','加班（播放金幣花灑與問號動畫）');
       control.append(image(game + 'coin.png'), document.createTextNode('加班'));
-      on(control, 'click', playOvertime);
+      on(control, 'click', () => playOvertime(stage));
       return control;
     }
     actions.append(overtimeButton()); card.append(actions);

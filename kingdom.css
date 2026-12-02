@@ -456,6 +456,7 @@
 .game-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 .hours-dashboard .overtime-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 7px 15px; color: #283744; background: #ffd160; border: 2px solid #38424a; border-radius: 5px; box-shadow: 0 2px #38424a; font-size: .95rem; font-weight: 720; }
 .overtime-button img { width: 13px; height: auto; image-rendering: pixelated; }
+.month-total .overtime-button { display: none; }
 .hours-dashboard .overview-head { align-items: flex-end; margin-bottom: 15px; }
 .overview-table-wrap { overflow-x: auto; border: 1px solid var(--dashboard-line); border-radius: 10px; background: #fffffc; }
 .hours-dashboard .overview-table { width: 100%; font-size: .92rem; }
@@ -513,6 +514,32 @@
   .node-label { font-size: .75rem; }
   .node-gap { padding: 1px 3px; font-size: .7rem; line-height: 1.3; }
   .week-card .section-heading small { font-size: .76rem; }
+}
+@media screen and (max-width: 650px) {
+  .week-card .game-actions { display: none; }
+  .month-total {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    margin: -13px -13px 0;
+    padding: 13px;
+    background: #223950;
+    color: #fffbed;
+    border-radius: 6px 8px 0 0;
+  }
+  .month-total h3 { grid-area: 1 / 1; color: inherit; }
+  .month-total .number-line { grid-area: 2 / 1; min-width: 0; }
+  .month-total .number-line strong { color: #ffe196; overflow-wrap: anywhere; }
+  .month-total .formula { grid-column: 1 / -1; margin-top: 7px; padding-top: 7px; border-top: 1px solid #536777; color: #d5e3ef; }
+  .month-total .overtime-button {
+    display: inline-flex;
+    grid-area: 1 / 2 / 3 / 3;
+    justify-self: end;
+    min-height: 44px;
+    padding-inline: 10px;
+    white-space: nowrap;
+  }
 }
 @media print {
   .kingdom.has-report, .kingdom #report.hours-dashboard { background: white; border: 0; }

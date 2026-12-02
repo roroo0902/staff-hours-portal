@@ -178,13 +178,15 @@ function detailsList(row) {
   return details;
 }
 
-function monthlyCard(row) {
+function monthlyCard(row, overtime) {
   const card = node('section', null, 'month-card');
   const pair = node('div', null, 'month-pair');
   const sum = total(row);
-  pair.append(monthStat('本月合計', sum?.value, '小時', sum && pending(row) ? '暫計' : '',
-    '實際打卡 ' + withUnit(row.actual, '小時') + ' ＋ 加班加成 ' + withUnit(row.premium, '小時')),
-  monthStat('本月排班缺口', gapMinutes(row), '分鐘', row.gap?.estimated ? '暫估' : '',
+  const monthTotal = monthStat('本月合計', sum?.value, '小時', sum && pending(row) ? '暫計' : '',
+    '實際打卡 ' + withUnit(row.actual, '小時') + ' ＋ 加班加成 ' + withUnit(row.premium, '小時'));
+  monthTotal.classList.add('month-total');
+  monthTotal.append(overtime);
+  pair.append(monthTotal, monthStat('本月排班缺口', gapMinutes(row), '分鐘', row.gap?.estimated ? '暫估' : '',
     '同期應上 ' + withUnit(row.scheduled, '小時') + '　·　實際打卡 ' + withUnit(row.actual, '小時')));
   const details = node('details', null, 'month-details');
   details.append(node('summary', '查看明細'), node('p', '員工類型　' + row.type, 'note'), detailsList(row));
@@ -354,18 +356,22 @@ export function renderDashboard(host, data, isActive) {
     if (weeks.length) card.append(route, detail);
     else card.append(node('p','目前沒有每週明細。','note'));
     const actions = node('div', null, 'game-actions');
-    const overtime = button('', 'overtime-button');
-    overtime.setAttribute('aria-label','加班（播放頂磚動畫）');
-    overtime.append(image(game + 'coin.png'), document.createTextNode('加班'));
     let timer;
-    on(overtime, 'click', () => {
+    function playOvertime() {
       clearTimeout(timer); stage.classList.remove('is-playing');
       stage.getBoundingClientRect();
       stage.classList.add('is-playing');
       timer = setTimeout(() => stage.classList.remove('is-playing'), 1050);
-    });
-    actions.append(overtime); card.append(actions);
-    body.append(monthlyCard(row), card); page.append(cover, body);
+    }
+    function overtimeButton() {
+      const control = button('', 'overtime-button');
+      control.setAttribute('aria-label','加班（播放頂磚動畫）');
+      control.append(image(game + 'coin.png'), document.createTextNode('加班'));
+      on(control, 'click', playOvertime);
+      return control;
+    }
+    actions.append(overtimeButton()); card.append(actions);
+    body.append(monthlyCard(row, overtimeButton()), card); page.append(cover, body);
   }
 
   if (admin) overview();

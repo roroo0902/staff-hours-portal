@@ -1,4 +1,5 @@
 import { config } from './portal-config.mjs';
+import { browserContext, copyPortalHome } from './login-browser.mjs';
 import { renderDashboard } from './hours-dashboard.mjs?v=annual-leave-1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=annual-leave-1';
 
@@ -7,6 +8,19 @@ const report = document.getElementById('report');
 const login = document.getElementById('login');
 const refresh = document.getElementById('refresh');
 const logout = document.getElementById('logout');
+const help = document.getElementById('login-help');
+const browser = browserContext(navigator);
+const embeddedNotice = '請在 Safari 或 Chrome 開啟查詢頁，再使用 Google 帳號登入。';
+help.hidden = !browser.mobile;
+
+function openLoginHelp() {
+  help.hidden = false;
+  help.open = true;
+}
+
+document.getElementById('copy-portal').addEventListener('click', async () => {
+  document.getElementById('copy-status').textContent = await copyPortalHome(navigator, document.getElementById('portal-url'));
+});
 
 let accessToken = '';
 let expiresAt = 0;
@@ -83,13 +97,24 @@ async function readReport() {
 }
 
 function startLogin() {
+  if (browser.embedded) {
+    notice.textContent = embeddedNotice;
+    openLoginHelp();
+    return;
+  }
   signOut('請選擇診所登記的 Google 帳號，並允許讀取查詢表。');
   const attempt = generation;
   login.textContent = '重新選擇 Google 帳號';
   logout.textContent = '取消登入';
   logout.hidden = false;
-  const failed = () => {
-    if (generation === attempt) signOut('登入未完成，請重新選擇 Google 帳號。');
+  const failed = error => {
+    if (generation !== attempt) return;
+    if (error?.type === 'popup_failed_to_open') {
+      signOut('無法開啟登入視窗。請允許這個網站開啟彈出式視窗，再按登入。');
+      if (browser.mobile) openLoginHelp();
+      return;
+    }
+    signOut('登入未完成，請重新選擇 Google 帳號。');
   };
   try {
     // 每次按下登入都建立獨立 callback，讓先前視窗晚回來的結果失效。
@@ -135,13 +160,17 @@ document.addEventListener('visibilitychange', () => {
 
 if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerprint) {
   notice.textContent = '同頁登入尚待 Google 授權設定。你可以先從 Google 雲端硬碟查看工時。';
+} else if (browser.embedded) {
+  notice.textContent = embeddedNotice;
+  openLoginHelp();
 } else {
   const script = document.createElement('script');
   script.src = 'https://accounts.google.com/gsi/client';
   script.async = true;
   const scriptTimeout = setTimeout(showLoadError, 15000);
   function showLoadError() {
-    notice.textContent = 'Google 登入元件未能載入。請重新整理頁面，或從雲端硬碟開啟查詢表。';
+    notice.textContent = 'Google 登入元件未能載入。請確認網路連線後重新整理頁面。';
+    if (browser.mobile) openLoginHelp();
   }
   script.onload = () => {
     clearTimeout(scriptTimeout);

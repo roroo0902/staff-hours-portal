@@ -91,6 +91,13 @@
   text-shadow: 2px 2px #fff0ac;
 }
 .kingdom #notice { max-width: 68ch; }
+#login-help { margin-top: 12px; font-size: .95rem; }
+#login-help summary { color: var(--green); cursor: pointer; font-weight: 700; }
+#login-help summary:focus-visible { outline: 3px solid #155ca0; outline-offset: 3px; }
+#login-help p { margin-top: 6px; }
+#login-help button { margin-top: 8px; }
+#portal-url { display: block; width: 100%; margin-top: 8px; padding: 6px; font: inherit; }
+.has-report #login-help { display: none; }
 .kingdom .actions { gap: 10px; }
 .kingdom .actions button {
   min-height: 42px;

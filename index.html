@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#a9def5">
   <title>月累計工時查詢</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./kingdom.css?v=annual-leave-1">
+  <link rel="stylesheet" href="./kingdom.css?v=mobile-login-1">
   <link rel="icon" type="image/png" href="./assets/star.png">
-  <script type="module" src="./app.mjs?v=annual-leave-1"></script>
+  <script type="module" src="./app.mjs?v=mobile-login-1"></script>
 </head>
 <body class="kingdom">
   <main class="portal">
@@ -29,6 +29,13 @@
           <button id="refresh" type="button" hidden>重新整理</button>
           <button id="logout" type="button" class="secondary" hidden>登出</button>
         </div>
+        <details id="login-help" hidden>
+          <summary>登入出現白畫面？</summary>
+          <p>在 App 選單選「在瀏覽器中開啟」，或複製網址後貼到 Safari 或 Chrome。</p>
+          <button id="copy-portal" class="secondary" type="button">複製查詢網址</button>
+          <input id="portal-url" type="text" inputmode="url" aria-label="正式查詢網址" readonly hidden>
+          <p id="copy-status" role="status"></p>
+        </details>
       </div>
       <div class="fallback">
         <a id="drive" href="https://drive.google.com/drive/search?q=title%3A%E8%A8%BA%E6%89%80%E6%9C%88%E7%B4%AF%E8%A8%88%E5%B7%A5%E6%99%82%E6%9F%A5%E8%A9%A2">前往 Google 雲端硬碟查詢 <span aria-hidden="true">↗</span></a>

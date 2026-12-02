@@ -7,9 +7,11 @@ const columns = {
   scheduled: '應上班 h',
   actual: '實際打卡 h',
   premium: '加班加成 h',
+  difference: '實際－應上 h',
   pendingDays: '待核天數',
   status: '核對狀態',
 };
+const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '待核天數', '核對狀態'];
 
 export const REPORT_SCOPES = [
   'https://www.googleapis.com/auth/drive.metadata.readonly',
@@ -114,8 +116,53 @@ function displayMetric(value) {
   return invalid();
 }
 
+function reportDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}\/\d{2}\/\d{2}$/.test(value)) invalid();
+  const iso = value.replaceAll('/', '-');
+  const date = new Date(iso + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) invalid();
+  return value;
+}
+
+function attachWeeks(rows, table, period) {
+  if (!table.some(row => row.some(cell => cell != null && cell !== ''))) return;
+  if (!weekHeaders.every((header, index) => table[0][index] === header)) invalid();
+  const byName = new Map(rows.map(row => [row.name, row]));
+  const dates = period.split(/\s*～\s*/);
+  if (dates.length !== 2) invalid();
+  const [periodStart, periodEnd] = dates.map(reportDate);
+  for (const cells of table.slice(1)) {
+    if (!cells.some(cell => cell != null && cell !== '')) continue;
+    const [name, number, startValue, endValue, scheduled, actual, premium, difference, pendingDays, status] = cells;
+    const employee = byName.get(name);
+    if (!employee || !/^[1-9]\d*$/.test(String(number)) || typeof status !== 'string' || !status.trim()) invalid();
+    const start = reportDate(startValue);
+    const end = reportDate(endValue);
+    if (start > end || start < periodStart || end > periodEnd) invalid();
+    employee.weeks.push({
+      week: Number(number), start, end, scheduled: displayMetric(scheduled), actual: displayMetric(actual),
+      premium: displayMetric(premium), difference: displayMetric(difference),
+      pendingDays: displayMetric(pendingDays), status: status.trim(),
+    });
+  }
+  for (const {weeks} of rows) {
+    weeks.sort((a, b) => a.week - b.week);
+    weeks.forEach((row, index) => {
+      if (row.week !== index + 1 || (index > 0 && row.start <= weeks[index - 1].end)) invalid();
+    });
+  }
+}
+
 function parseReport(values, role, title) {
-  if (!Array.isArray(values) || values[0]?.[0] !== title || values[1]?.[0] !== '核對期間' ||
+  if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
+  const weekTable = values.map(row => row.slice(11));
+  // Sheets pads the monthly columns with empty strings when the weekly table is wider or taller.
+  values = values.map(row => {
+    const monthly = row.slice(0, 10);
+    while (monthly.length && (monthly.at(-1) == null || monthly.at(-1) === '')) monthly.pop();
+    return monthly;
+  });
+  if (values[0]?.[0] !== title || values[1]?.[0] !== '核對期間' ||
       values[2]?.[0] !== '資料更新（台灣時間）' || !values[1][1] || !values[2][1]) invalid();
   const entries = values.slice(5).filter(row => row.some(cell => cell != null && cell !== ''));
   const headers = role === 'admin' ? values[4] : entries.map(row => row[0]);
@@ -134,10 +181,13 @@ function parseReport(values, role, title) {
     if (!row.name || !row.type || !row.status || rowNames.has(row.name)) invalid();
     if (role === 'employee' && prefix + row.name !== title) invalid();
     rowNames.add(row.name);
+    row.weeks = [];
     return row;
   });
   if (!rows.length) invalid();
-  return {role, period: String(values[1][1]), asOf: String(values[2][1]), rows};
+  const period = String(values[1][1]);
+  attachWeeks(rows, weekTable, period);
+  return {role, period, asOf: String(values[2][1]), rows};
 }
 
 export async function loadReport(accessToken, config, {signal} = {}) {
@@ -146,7 +196,7 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   const admin = config?.adminFileFingerprint?.toLowerCase();
   if (![issuer, admin].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) throw new HoursReportError('config');
   const {role, file} = await findReport(accessToken, issuer, admin, signal);
-  const range = encodeURIComponent("'工時核對'!A1:J");
+  const range = encodeURIComponent("'工時核對'!A1:U");
   const url = new URL('https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + range);
   url.searchParams.set('valueRenderOption', 'FORMATTED_VALUE');
   const result = await readGoogle(url, accessToken, signal);

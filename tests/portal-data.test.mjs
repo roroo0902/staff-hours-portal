@@ -17,6 +17,18 @@ const administrator = file('overview-fixture','全員總覽',true);
 const metaRows = title => [[title],['核對期間','2026/01/01 ～ 2026/01/04'],['資料更新（台灣時間）','2026/01/04 19:00'],[]];
 const employeeRows = () => [...metaRows(employee.name), ['項目','目前累計'], ...fields.map((s,i)=>[s,data[i]])];
 const adminRows = () => [...metaRows(administrator.name), fields, data];
+const weekFields = ['員工','週次','起日','迄日','應上班 h','實際打卡 h','加班加成 h','差額 h','待核天數','核對狀態'];
+const firstWeek = [data[0], '1', '2026/01/01', '2026/01/04', '8.00', '', '0.00', '', '1', '待核對'];
+const nextWeek = [data[0], '2', '2026/01/05', '2026/01/11', '4.00', '3.50', '待核對', '-0.50', '0', '已核對'];
+function weeklySheet(monthly, weekly) {
+  monthly[1][1] = '2026/01/01 ～ 2026/01/11';
+  return Array.from({length:Math.max(monthly.length,weekly.length)},(_,i)=>{
+    if (!weekly[i]) return monthly[i] ?? [];
+    const left = Array(11).fill('');
+    (monthly[i] ?? []).forEach((value,j)=>{left[j]=value;});
+    return [...left,...weekly[i]];
+  });
+}
 function responses(t, pages, values) {
   const requests=[];
   t.mock.method(globalThis,'fetch',async (url,options) => {
@@ -33,6 +45,7 @@ function responses(t, pages, values) {
       return Response.json(page.body ?? page,{status:page.status ?? 200});
     }
     assert.equal(u.hostname,'sheets.googleapis.com');
+    assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:U$/);
     assert.ok(values,'read attempted before authorizing a single file');
     return Response.json({values});
   });
@@ -43,7 +56,7 @@ test('a single trusted reader report works without access to its private parent'
   const requests=responses(t,[{files:[impostor],nextPageToken:'p2'},{files:[employee]}], employeeRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'employee');
-  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,pendingDays:1,status:'待核對'});
+  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',weeks:[]});
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
 });
@@ -99,5 +112,72 @@ test('invalid or expired token stops before sheet access',async t=>{
   const requests=responses(t,[{status:401,body:{}}]);
   await assert.rejects(loadReport('test-only',config),{code:'auth'});
   assert.equal(requests.length,1);
+});
+
+test('weekly report uses one Sheets read, sorts weeks and preserves unknown values', async t => {
+  const monthly = employeeRows();
+  monthly.find(row=>row[0]==='實際－應上 h')[1]='-0.50';
+  const requests = responses(t, [{files:[employee]}], weeklySheet(monthly, [weekFields,nextWeek,firstWeek]));
+  const {rows} = await loadReport('test-only', config);
+  assert.equal(requests.length,2);
+  assert.equal(rows[0].difference,-0.5);
+  assert.deepEqual(rows[0].weeks, [
+    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對'},
+    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',difference:-0.5,pendingDays:0,status:'已核對'},
+  ]);
+});
+
+test('administrator receives each employee’s weeks under the matching monthly row', async t => {
+  const second = '第二測試帳號';
+  const third = '第三測試帳號';
+  const monthly = [...adminRows(),[second,...data.slice(1)],[third,...data.slice(1)]];
+  const weekly = [weekFields,[second,...firstWeek.slice(1)],firstWeek,nextWeek];
+  responses(t,[{files:[administrator]}],weeklySheet(monthly,weekly));
+  const {rows} = await loadReport('test-only',config);
+  assert.deepEqual(rows.map(row=>[row.name,row.weeks.map(week=>week.week)]),[[data[0],[1,2]],[second,[1]],[third,[]]]);
+});
+
+test('weekly table with header only preserves the existing monthly report', async t => {
+  responses(t,[{files:[employee]}],weeklySheet(employeeRows(),[weekFields]));
+  const {rows} = await loadReport('test-only',config);
+  assert.deepEqual(rows[0].weeks,[]);
+  assert.equal(rows[0].scheduled,8);
+});
+
+test('weekly overview continuing below the monthly table creates no extra employees', async t => {
+  const staff = Array.from({length:6},(_,i)=>'測試成員'+(i+1));
+  const monthly = [...adminRows().slice(0,5),...staff.map(name=>[name,...data.slice(1)])];
+  const weekly = [weekFields,...staff.flatMap(name=>[
+    [name,...firstWeek.slice(1)], [name,...nextWeek.slice(1)],
+  ])];
+  responses(t,[{files:[administrator]}],weeklySheet(monthly,weekly));
+  const {rows} = await loadReport('test-only',config);
+  assert.equal(rows.length,staff.length);
+  assert.ok(rows.every(row=>row.weeks.length===2));
+});
+
+const replace = (values,index,value) => values.map((cell,i)=>i===index?value:cell);
+for (const [scenario,weekly] of [
+  ['another person appears in an employee report',[weekFields,firstWeek,replace(firstWeek,0,'其他測試帳號')]],
+  ['weekly data exists without headers',[[],firstWeek]],
+  ['weekly table column is mislabeled',[replace(weekFields,6,'其他工時'),firstWeek]],
+  ['unknown weekly numeric format',[weekFields,replace(firstWeek,5,'#REF!')]],
+  ['invalid calendar date',[weekFields,replace(firstWeek,2,'2026/02/30')]],
+  ['weekly period outside the current report',[weekFields,replace(firstWeek,2,'2025/12/31')]],
+  ['same person has duplicate week numbers',[weekFields,firstWeek,firstWeek]],
+  ['week number is missing from the sequence',[weekFields,nextWeek]],
+  ['weekly dates overlap',[weekFields,firstWeek,replace(nextWeek,2,'2026/01/04')]],
+  ['weekly status is missing',[weekFields,firstWeek.slice(0,-1)]],
+]) {
+  test(scenario, async t => {
+    responses(t,[{files:[employee]}],weeklySheet(employeeRows(),weekly));
+    await assert.rejects(loadReport('test-only',config),{code:'format'});
+  });
+}
+
+test('an unknown weekly subject is also rejected in the overview', async t => {
+  const sheet = weeklySheet(adminRows(),[weekFields,replace(firstWeek,0,'未列於月報')]);
+  responses(t,[{files:[administrator]}],sheet);
+  await assert.rejects(loadReport('test-only',config),{code:'format'});
 });
 

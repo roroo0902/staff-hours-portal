@@ -10,6 +10,7 @@ const logout = document.getElementById('logout');
 const fields = [
   ['scheduled', '應上班時數'],
   ['actual', '實際打卡工時'],
+  ['difference', '差額（實際－應上）'],
   ['premium', '加班加成時數'],
 ];
 let accessToken = '';
@@ -52,9 +53,9 @@ function text(value) {
 }
 
 function hours(value) {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value.toLocaleString('zh-TW', { maximumFractionDigits: 4 }) + ' 小時'
-    : text(value);
+  if (!Number.isFinite(value)) return text(value);
+  if (value !== 0 && Math.abs(value) < 0.005) return '少於 0.01 小時';
+  return value.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 小時';
 }
 
 function element(tag, content, className) {
@@ -64,58 +65,113 @@ function element(tag, content, className) {
   return node;
 }
 
+function metric(row, field) {
+  if (field !== 'difference') return hours(row[field]);
+  const amount = row.difference;
+  if (!Number.isFinite(amount)) return '待核';
+  const pending = row.pendingDays !== 0 || /待|缺|暫|未/.test(row.status);
+  if (amount === 0) return pending ? '暫算 0 小時' : '相符（0 小時）';
+  const direction = amount > 0 ? '多' : '少';
+  const quantity = hours(Math.abs(amount));
+  const difference = Math.abs(amount) < 0.005 ? '較' + direction + '（' + quantity + '）' : direction + ' ' + quantity;
+  return (pending ? '暫算' : '') + difference;
+}
+
+function renderPeriod(rows, employee) {
+  if (employee) {
+    const row = rows[0];
+    const content = document.createDocumentFragment();
+    const values = element('dl', undefined, 'metrics');
+    for (const [field, label] of fields) {
+      const card = element('div');
+      card.append(element('dt', label), element('dd', metric(row, field)));
+      values.append(card);
+    }
+    content.append(values, element('p', '核對狀態　' + text(row.status)),
+      element('p', '待核天數　' + text(row.pendingDays), 'note'));
+    return content;
+  }
+  const wrap = element('div', undefined, 'table-wrap');
+  wrap.tabIndex = 0;
+  wrap.setAttribute('role', 'region');
+  wrap.setAttribute('aria-label', '全員工時表');
+  const table = element('table');
+  const tr = table.createTHead().insertRow();
+  const labels = ['姓名', '類型', ...fields.map(pair => pair[1]), '待核天數', '核對狀態'];
+  for (const label of labels) {
+    const th = element('th', label);
+    th.scope = 'col';
+    tr.append(th);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    const name = element('th', text(row.name));
+    name.scope = 'row';
+    line.append(name);
+    const values = [text(row.type), ...fields.map(([field]) => metric(row, field)), text(row.pendingDays), text(row.status)];
+    values.forEach((value, index) => {
+      const cell = element('td', value);
+      cell.dataset.label = labels[index + 1];
+      line.append(cell);
+    });
+  }
+  wrap.append(table);
+  return wrap;
+}
+
 function render(data) {
   if (!data || !Array.isArray(data.rows) ||
       !['employee', 'admin'].includes(data.role) ||
       (data.role === 'employee' && data.rows.length !== 1)) {
     throw new Error('REPORT_FORMAT');
   }
-  const fragment = document.createDocumentFragment();
   const employee = data.role === 'employee';
   const title = employee ? text(data.rows[0].name) + '的工時' : '全員工時';
-  fragment.append(element('h2', title));
-  fragment.append(element('p', '核對期間　' + text(data.period) + '　資料更新（台灣時間）　' + text(data.asOf), 'period'));
-  if (employee) {
-    const row = data.rows[0];
-    const values = element('dl', undefined, 'metrics');
-    fields.forEach(([field, label]) => {
-      const card = element('div');
-      card.append(element('dt', label), element('dd', hours(row[field])));
-      values.append(card);
-    });
-    fragment.append(values);
-    fragment.append(element('p', '核對狀態　' + text(row.status)));
-    fragment.append(element('p', '待核天數　' + text(row.pendingDays), 'note'));
-  } else {
-    const wrap = element('div', undefined, 'table-wrap');
-    wrap.tabIndex = 0;
-    wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-label', '全員工時表');
-    const table = element('table');
-    const tr = table.createTHead().insertRow();
-    const labels = ['姓名', '類型', ...fields.map(pair => pair[1]), '待核天數', '核對狀態'];
-    labels.forEach(label => {
-      const th = element('th', label);
-      th.scope = 'col';
-      tr.append(th);
-    });
-    const body = table.createTBody();
-    for (const row of data.rows) {
-      const line = body.insertRow();
-      const name = element('th', text(row.name));
-      name.scope = 'row';
-      line.append(name);
-      const values = [text(row.type), ...fields.map(([field]) => hours(row[field])), text(row.pendingDays), text(row.status)];
-      values.forEach((value, index) => {
-        const cell = element('td', value);
-        cell.dataset.label = labels[index + 1];
-        line.append(cell);
-      });
+  const weeks = new Map();
+  for (const row of data.rows) {
+    for (const week of row.weeks ?? []) {
+      const previous = weeks.get(week.week);
+      if (previous && (previous.start !== week.start || previous.end !== week.end)) throw new Error('REPORT_FORMAT');
+      weeks.set(week.week, { start: week.start, end: week.end });
     }
-    wrap.append(table);
-    fragment.append(wrap);
   }
-  report.replaceChildren(fragment);
+  const label = element('label', '查看期間', 'period-control');
+  const select = element('select');
+  const monthOption = element('option', '月累計');
+  monthOption.value = '';
+  select.append(monthOption);
+  for (const [number, dates] of [...weeks].sort(([a], [b]) => a - b)) {
+    const option = element('option', '第 ' + number + ' 週（' + dates.start + '～' + dates.end + '）');
+    option.value = String(number);
+    select.append(option);
+  }
+  label.append(select);
+  const description = element('p', undefined, 'selection-note');
+  description.setAttribute('aria-live', 'polite');
+  const details = element('div');
+  function showSelection() {
+    const number = Number(select.value);
+    const dates = weeks.get(number);
+    description.textContent = dates
+      ? '第 ' + number + ' 週僅計 ' + dates.start + '～' + dates.end + ' 當週工時。差額為實際打卡減應上班時數。'
+      : '月累計包含核對期間內的工時。差額為實際打卡減應上班時數。' + (weeks.size ? '' : ' 目前尚無每週明細。');
+    const rows = dates ? data.rows.map(row => ({
+      name: row.name, type: row.type, status: '待核對：缺當週資料',
+      ...row.weeks?.find(week => week.week === number),
+    })) : data.rows;
+    details.replaceChildren(renderPeriod(rows, employee));
+  }
+  const attempt = generation;
+  select.addEventListener('change', () => {
+    if (attempt !== generation || !report.contains(select)) return;
+    if (expired()) return signOut('登入已到期，請重新登入。');
+    showSelection();
+  });
+  showSelection();
+  report.replaceChildren(element('h2', title),
+    element('p', '核對期間　' + text(data.period) + '　資料更新（台灣時間）　' + text(data.asOf), 'period'),
+    label, description, details);
   report.hidden = false;
 }
 

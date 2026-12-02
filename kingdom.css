@@ -435,6 +435,14 @@
 .month-stat + .month-stat .number-line { color: #89530f; }
 .month-stat + .month-stat .number-line strong { font-size: clamp(2.1rem, 4.2vw, 2.55rem); }
 .month-stat .formula, .month-details { color: #4c5d69; font-size: .94rem; }
+.week-leave { margin-top: .7rem; padding: .55rem .7rem; border: 1px solid #cadbd1; border-radius: 7px; background: #f3f8f4; }
+.week-leave-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .2rem .6rem; color: #24533f; }
+.week-leave-header label { font-weight: 700; }
+.week-leave-header select { max-width: 100%; min-height: 44px; padding: .2rem .4rem; background: #fff; border: 1px solid #aebfb3; border-radius: 5px; }
+.week-leave-content { font-size: .92rem; }
+.week-leave-content p { margin: .35rem 0 0; color: #415b4c; }
+.week-leave-content ul { list-style: none; margin: .3rem 0 0; padding: 0; }
+.week-leave-content li { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .1rem .5rem; padding: .25rem 0; border-top: 1px solid #d6e2d9; font-variant-numeric: tabular-nums; }
 .state-tag, .node-gap { display: inline-block; padding: 2px 7px; background: #fff0cb; border-radius: 5px; color: #805011; font-size: .77rem; font-weight: 650; }
 .month-details { margin-top: 8px; }
 .month-details summary {

@@ -143,7 +143,7 @@ function registerNotice(status) {
   return {missing:'其他假別明細尚未同步。', invalid:'假別明細待核對，請聯絡管理者。', unavailable:'目前無法讀取假別明細，請稍後重新整理。'}[status] ?? '';
 }
 
-function durationLabel(seconds) {
+export function durationLabel(seconds) {
   const hours = Math.floor(seconds / 3600);
   const mins = Math.floor(seconds / 60) % 60;
   const secs = seconds % 60;

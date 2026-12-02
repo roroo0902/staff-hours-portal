@@ -22,7 +22,26 @@ const screenshots = process.argv.includes('--screenshots');
 async function main(role,width) {
   const context = await browser.newContext({viewport:{width,height:844},deviceScaleFactor:2,serviceWorkers:'block'});
   try {
-    const {name,month,register,history} = leaveFixture(role);
+    const {name,month:sourceMonth,register,history} = leaveFixture(role);
+    const month = sourceMonth.map(cells => [...cells]);
+    const monthMetrics = {'應上班 h':40,'實際打卡 h':35,'含加成 h':35,'實際－應上 h':-5};
+    for (const [label, value] of Object.entries(monthMetrics)) {
+      if (role === 'admin') month[5][month[4].indexOf(label)] = value;
+      else month.find(cells => cells[0] === label)[1] = value;
+    }
+    month[1][1] = '2026/11/01 ～ 2026/11/29';
+    const weekly = [['員工','週次','起日','迄日','應上班 h','實際打卡 h','加班加成 h','差額 h','待核天數','核對狀態']];
+    const periods = [['01','01'],['02','08'],['09','15'],['16','22'],['23','29']];
+    for (const person of (role === 'admin' ? ['小禾','小晴'] : ['小禾'])) {
+      periods.forEach(([start,end], i) => weekly.push([person,i+1,'2026/11/'+start,'2026/11/'+end,8,7,0,-1,0,'已核對']));
+    }
+    weekly.forEach((cells, i) => {
+      const line = (month[i] ??= []);
+      cells.forEach((value, j) => { line[11+j] = value; });
+    });
+    for (const cells of history) {
+      if (cells[0] === '小晴' && cells[5] === '2026/11/10') cells[5] = '2026/11/11';
+    }
     const id = role === 'admin' ? overview : 'anonymous-personal';
     const requested = [];
     await context.route('**/*',async route => {
@@ -55,6 +74,31 @@ async function main(role,width) {
     const page = await context.newPage();
     await page.goto(origin);
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
+    if (role === 'admin') await page.getByRole('button',{name:'查看小禾的個人工時'}).click();
+    const gap = page.locator('.month-stat').filter({has:page.getByRole('heading',{name:'本月排班缺口'})});
+    const picker = gap.getByLabel('當週特休');
+    const leaveDays = gap.locator('.week-leave-content');
+    const originalGap = await gap.locator('.number-line').innerText();
+    assert.match(originalGap, /300/);
+    assert.equal(await picker.inputValue(), '5');
+    assert.match(await leaveDays.innerText(), /沒有已登錄/);
+    await picker.selectOption('3');
+    assert.equal(await leaveDays.locator('li').count(), 1);
+    assert.match(await leaveDays.innerText(), /11\/10（\S）\s*12 小時/);
+    assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);
+    assert.equal(await gap.locator('.number-line').innerText(), originalGap);
+    assert.ok(await gap.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (screenshots && width === 390) await page.locator('.month-card').screenshot({path:join(tmpdir(), 'weekly-leave-'+role+'-390.png')});
+    await page.locator('.week-node').nth(5).click();
+    assert.equal(await picker.inputValue(), '6');
+    assert.match(await leaveDays.innerText(), /尚未納入/);
+    if (role === 'admin') {
+      await picker.selectOption('3');
+      await page.getByLabel('查看員工').selectOption('1');
+      assert.match(await leaveDays.innerText(), /11\/11/);
+      assert.doesNotMatch(await leaveDays.innerText(), /11\/10/);
+      await page.getByRole('button',{name:'‹ 全員總覽'}).click();
+    }
     await page.getByRole('button',{name:role==='admin'?'假別總覽':'我的假別',exact:true}).click();
     const report = page.locator('#report');
     const refresh = await page.locator('#refresh').evaluate(button => ({

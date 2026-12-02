@@ -1,3 +1,5 @@
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-register-1';
+
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 const known = value => Number.isFinite(value) && value >= 0;
 const dayMs = 86_400_000;
@@ -283,6 +285,7 @@ export function renderDashboard(host, data, isActive) {
   }
   const admin = data.role === 'admin';
   let overviewMode = 'hours';
+  const leaveFilters = {name: '', category: ''};
   const weeks = reportWeeks(data);
   let selected = weeks.filter(week => !week.future && !week.missing).at(-1)?.number ?? null;
   const bar = node('div', null, 'dashboard-bar');
@@ -316,55 +319,29 @@ export function renderDashboard(host, data, isActive) {
     return name;
   }
 
-  function overview() {
+  function switcher(items, active, select) {
     const nav = node('nav', null, 'overview-nav');
-    nav.setAttribute('aria-label', '管理者總覽');
-    for (const [mode, label] of [['hours', '工時總覽'], ['leave', '特休總覽']]) {
+    nav.setAttribute('aria-label', admin ? '管理者總覽' : '個人查詢');
+    for (const [mode, label] of items) {
       const control = button(label);
-      control.setAttribute('aria-pressed', String(overviewMode === mode));
+      control.setAttribute('aria-pressed', String(active === mode));
       on(control, 'click', () => {
-        if (mode === overviewMode) return;
-        overviewMode = mode;
-        overview();
+        if (mode === active) return;
+        select(mode);
         focusHeading();
       });
       nav.append(control);
     }
-    page.replaceChildren(nav, overviewMode === 'leave' ? leaveOverview() : hoursOverview());
+    return nav;
   }
 
-  function leaveOverview() {
-    const content = node('div', null, 'dashboard-body');
-    const head = node('div', null, 'overview-head');
-    head.append(node('h2', '全員特休總覽'));
-    const dates = new Set(data.rows.map(row => row.leave?.asOf || '尚未同步'));
-    const splitDates = dates.size > 1;
-    head.append(node('p', splitDates ? '特休結算日依員工分列' : leaveSettlement([...dates][0]), 'period-meta'));
-    const wrap = node('div', null, 'overview-table-wrap');
-    const table = node('table', null, 'overview-table leave-table');
-    table.setAttribute('aria-label', '全員特休總覽');
-    const fields = [['entitlement', '本期額度'], ['used', '已休'], ['remaining', '剩餘特休'], ['expires', '到期日']];
-    if (splitDates) fields.push(['asOf', '特休結算日']);
-    const header = table.createTHead().insertRow();
-    for (const label of ['姓名', ...fields.map(([, label]) => label)]) {
-      const th = node('th', label);
-      th.scope = 'col'; header.append(th);
-    }
-    const body = table.createTBody();
-    for (const row of data.rows) {
-      const line = body.insertRow();
-      line.append(staffCell(row));
-      for (const [key, label] of fields) {
-        const value = row.leave?.[key] ?? '尚未同步';
-        const cell = node('td');
-        cell.dataset.label = label;
-        if (key === 'remaining') cell.className = 'leave-remaining';
-        cell.append(key === 'expires' || key === 'asOf' ? value || '—' : leaveAmount(value));
-        line.append(cell);
-      }
-    }
-    wrap.append(table); content.append(head, wrap);
-    return content;
+  function overview() {
+    const nav = switcher([['hours', '工時總覽'], ['leave', '假別總覽']], overviewMode, mode => {
+      overviewMode = mode;
+      overview();
+    });
+    page.replaceChildren(nav, overviewMode === 'leave'
+      ? leaveOverviewView(data, leaveFilters, on, openPerson) : hoursOverview());
   }
 
   function hoursOverview() {
@@ -432,7 +409,7 @@ export function renderDashboard(host, data, isActive) {
     page.replaceChildren();
     if (admin) {
       const nav = node('div', null, 'dashboard-nav');
-      const back = button(overviewMode === 'leave' ? '‹ 特休總覽' : '‹ 全員總覽', 'back-to-roster');
+      const back = button(overviewMode === 'leave' ? '‹ 假別總覽' : '‹ 全員總覽', 'back-to-roster');
       on(back, 'click', () => { overview(); focusHeading(); });
       const label = node('label', '查看員工', 'staff-select');
       const picker = node('select');
@@ -442,6 +419,15 @@ export function renderDashboard(host, data, isActive) {
       picker.value = String(data.rows.indexOf(row));
       on(picker, 'change', () => openPerson(data.rows[Number(picker.value)]));
       label.append(picker); nav.append(back, label); page.append(nav);
+    } else {
+      page.append(switcher([['hours', '我的工時'], ['leave', '我的假別']], overviewMode, mode => {
+        overviewMode = mode;
+        personal(row, selected);
+      }));
+    }
+    if (overviewMode === 'leave') {
+      page.append(personalLeaveView(row, data.leaveRegisterStatus));
+      return;
     }
     const cover = node('div', null, 'personal-cover');
     const heading = node('div', null, 'cover-title');

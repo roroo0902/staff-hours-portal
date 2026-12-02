@@ -1,3 +1,5 @@
+import { reportCategories } from './leave-categories.mjs?v=leave-register-1';
+
 const prefix = '診所月累計工時查詢・';
 const overview = prefix + '全員總覽';
 const mime = 'application/vnd.google-apps.spreadsheet';
@@ -14,6 +16,7 @@ const columns = {
 const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '待核天數', '核對狀態'];
 const leaveHeaders = ['姓名', '特休結算日', '本期特休起日', '本期特休額度（分鐘）', '本期已休（分鐘）', '剩餘特休（分鐘）', '特休到期日'];
 const preciseTotalHeader = '打卡＋加成合計（時:分:秒）';
+const registerHeaders = ['姓名', '資料種類', '假別', '案件編號', '開始日期', '結束日期', '已休天數', '本期或本次額度', '剩餘天數', '已登錄分鐘', '狀態', '資料截至日'];
 
 export const REPORT_SCOPES = [
   'https://www.googleapis.com/auth/drive.metadata.readonly',
@@ -37,7 +40,7 @@ export class HoursReportError extends Error {
   }
 }
 
-async function readGoogle(url, accessToken, signal) {
+async function readGoogle(url, accessToken, signal, optionalRange) {
   let response;
   try {
     response = await fetch(url, {
@@ -51,6 +54,10 @@ async function readGoogle(url, accessToken, signal) {
   if (response.status === 401) throw new HoursReportError('auth');
   if (response.status === 403) throw new HoursReportError('forbidden');
   if (response.status === 404) throw new HoursReportError('unavailable');
+  if (optionalRange && response.status === 400) {
+    const body = await response.json().catch(() => ({}));
+    if (body.error?.status === 'INVALID_ARGUMENT' && body.error.message === 'Unable to parse range: ' + optionalRange) return null;
+  }
   if (!response.ok) throw new HoursReportError('service');
   return response.json();
 }
@@ -272,6 +279,69 @@ function attachLeave(rows, table) {
   }
 }
 
+function registerNumber(value, { signed = false } = {}) {
+  if (value == null || value === '') return null;
+  if (!/^-?\d+(?:\.\d+)?$/.test(String(value))) invalid();
+  const number = Number(value);
+  if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER || (!signed && number < 0)) invalid();
+  return number;
+}
+
+function registerStatus(value) {
+  if (typeof value !== 'string') invalid();
+  if (/^待核對[：:].{1,100}$/u.test(value)) return '待核對';
+  if (['已核對', '僅登錄', '待核對', '待核對月結', '待填約定工時', '未滿半年',
+    '進行中', '留停中', '期間已屆', '已復職'].includes(value)) return value;
+  return invalid();
+}
+
+// Stage the complete sheet before attaching any rows. A foreign subject invalidates the whole supplement.
+function attachRegister(report, values) {
+  if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
+  if (!values.length) return 'missing';
+  if (values[0].length !== registerHeaders.length || !registerHeaders.every((header, i) => values[0][i] === header)) invalid();
+  const groups = new Map(report.rows.map(row => [row.name, {annual: null, records: [], cases: new Set()}]));
+  let count = 0;
+  for (const cells of values.slice(1)) {
+    if (cells.every(value => value == null || value === '')) continue;
+    const [name, kind, category, rawId, start, end, used, entitlement, remaining, minutes, rawStatus, asOf] = cells;
+    const group = groups.get(name);
+    if (!group || cells.length < 11 || cells.length > registerHeaders.length || !['特休','案件','登錄','留停'].includes(kind)) invalid();
+    if (!reportCategories.has(category)) invalid();
+    const id = rawId ?? '';
+    if (typeof id !== 'string' || !/^[\p{L}\p{N}_.-]{0,80}$/u.test(id)) invalid();
+    const status = registerStatus(rawStatus);
+    const pendingCutoff = kind === '特休' && rawStatus === '待核對：結算日期或姓名' && !asOf;
+    const item = {kind, category, id, start: start ? reportDate(start) : '', end: end ? reportDate(end) : '',
+      used: registerNumber(used), entitlement: registerNumber(entitlement), remaining: registerNumber(remaining, {signed:true}),
+      minutes: registerNumber(minutes), status, asOf: pendingCutoff ? '' : reportDate(asOf)};
+    if (pendingCutoff && (item.start || item.end || [item.used,item.entitlement,item.remaining].some(n => n !== null))) invalid();
+    if (item.start && item.end && item.start > item.end) invalid();
+    if (kind === '特休') {
+      if (group.annual || !['特休','特別休假'].includes(category) || id || item.minutes !== null) invalid();
+      group.annual = item;
+    } else {
+      if (kind === '案件') {
+        if (item.minutes !== null || (id && group.cases.has(id))) invalid();
+        if (id) group.cases.add(id);
+        if (item.status === '已核對') {
+          if (!id) invalid();
+        } else if (item.used !== null || item.remaining !== null) invalid();
+      } else if ([item.used, item.entitlement, item.remaining].some(n => n !== null)) invalid();
+      if (kind === '留停' && (category !== '育嬰留職停薪' || item.minutes !== null)) invalid();
+      group.records.push(item);
+    }
+    count++;
+  }
+  if (!count) return 'missing';
+  if ([...groups.values()].some(group => !group.annual)) invalid();
+  for (const row of report.rows) {
+    const {annual, records} = groups.get(row.name);
+    row.leaveRegister = {annual, records: records.sort((a,b) => b.start.localeCompare(a.start))};
+  }
+  return 'ready';
+}
+
 function parseReport(values, role, title) {
   if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
   const weekTable = values.map(row => row.slice(11, 21));
@@ -328,6 +398,17 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   const url = new URL('https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + range);
   url.searchParams.set('valueRenderOption', 'FORMATTED_VALUE');
   const result = await readGoogle(url, accessToken, signal);
-  return parseReport(result.values, role, file.name);
+  const report = parseReport(result.values, role, file.name);
+  const registerRange = "'假別明細'!A1:L";
+  const registerUrl = new URL(url);
+  registerUrl.pathname = '/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + encodeURIComponent(registerRange);
+  try {
+    const supplement = await readGoogle(registerUrl, accessToken, signal, registerRange);
+    report.leaveRegisterStatus = attachRegister(report, supplement?.values ?? []);
+  } catch (error) {
+    if (!(error instanceof HoursReportError) || !['format','service'].includes(error.code)) throw error;
+    report.leaveRegisterStatus = error.code === 'format' ? 'invalid' : 'unavailable';
+  }
+  return report;
 }
 

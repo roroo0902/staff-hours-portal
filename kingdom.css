@@ -252,6 +252,44 @@
   .kingdom thead th { background: #fff; color: #000; }
 }
 
+.hours-dashboard .lv-body { max-width: 1100px; margin-inline: auto; width: 100%; }
+.lv-heading, .lv-tools { margin-bottom: 18px; }
+.lv-heading h2 { margin-top: 2px; }
+.hours-dashboard .lv-heading-small { margin: 20px 0 8px; }
+.lv-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; max-width: 600px; }
+.lv-tools label { display: grid; gap: 4px; min-width: 0; font-size: .87rem; font-weight: 600; color: #385649; }
+.lv-tools :is(input,select) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; padding: 6px 8px; border: 1px solid #acbfb4; border-radius: 7px; font: inherit; color: #244333; background: #fff; }
+.lv-list-head, .lv-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.lv-list-head { margin: 15px 0 8px; }
+.lv-list-head h3 { margin: 0; }
+.lv-count, .lv-sub { font-size: .88rem; color: #546a64; }
+.lv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); align-items: start; gap: 12px; }
+.lv-person, .lv-body > .lv-item, .lv-options { min-width: 0; border: 1px solid #c6d5c9; background: #fffefa; border-radius: 10px; }
+.lv-body :is(.lv-item,.lv-person,.lv-disclosure) { overflow-wrap: anywhere; }
+.hours-dashboard .lv-person-link { display: flex; width: 100%; min-height: 44px; margin: 0; padding: 9px 14px; align-items: center; justify-content: space-between; background: #eff4ec; border: 0; border-radius: 9px 9px 0 0; text-align: start; font-size: 1.08rem; color: #203d47; }
+.lv-person-link::after { content: '›'; color: #587666; font-size: 1.25rem; }
+.lv-item { padding: 11px 14px; }
+.lv-person > .lv-item { border-top: 1px solid #dce4da; }
+.lv-body > .lv-item + .lv-item, .lv-options { margin-top: 10px; }
+.lv-balance { color: #20634d; }
+.lv-sub { margin: 3px 0 0; }
+.lv-hero { padding: clamp(16px, 3vw, 26px); border-radius: 11px; background: #223950; color: #fafbf5; }
+.lv-hero .lv-number { display: block; margin: 2px 0 6px; font-size: clamp(1.85rem, 5vw, 2.5rem); color: #ffe090; }
+.lv-hero .lv-sub { color: #e4eeea; }
+.lv-hero .lv-disclosure { margin-top: 12px; border-top: 1px solid #587078; }
+.lv-hero .lv-disclosure summary { color: #f7fbf4; }
+.lv-disclosure summary { padding: 6px 0; min-height: 38px; cursor: pointer; color: #245b49; font-weight: 650; }
+.lv-disclosure summary:focus-visible { outline: 2px solid #568bcc; outline-offset: 2px; }
+.lv-disclosure summary > :is(.lv-state,.lv-count) { margin-inline-start: 8px; }
+.lv-state { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: .8rem; background: #f4ecd6; color: #674d21; }
+.lv-item .lv-item { margin-top: 8px; padding: 2px 0; border-top: 1px solid #dce4da; }
+.lv-options { padding: 7px 14px; }
+.lv-options ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); margin: 4px 0 8px; padding: 0; list-style: none; gap: 7px 10px; }
+.lv-options li { padding-left: 7px; border-left: 2px solid #b3c9b6; }
+.lv-entries { margin: 2px 0; padding: 0; list-style: none; }
+.lv-entries li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 5px 0; border-top: 1px solid #e0e7de; font-size: .88rem; }
+.lv-empty { color: #52675d; margin: 6px 0; }
+
 /* Signed-in reports share the same navigation and visual hierarchy. */
 .kingdom.has-report {
   background: #f2f4f0;

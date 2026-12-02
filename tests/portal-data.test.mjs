@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {loadReport} from '../portal-data.mjs';
+import {leaveFixture,registerColumns} from './leave-fixture.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 const config = {
@@ -42,7 +43,7 @@ function weeklySheet(monthly, weekly) {
     return [...left,...weekly[i]];
   });
 }
-function responses(t, pages, values, viewerId) {
+function responses(t, pages, values, viewerId, register) {
   const requests=[];
   t.mock.method(globalThis,'fetch',async (url,options) => {
     const u = new URL(url);
@@ -64,6 +65,11 @@ function responses(t, pages, values, viewerId) {
       return Response.json(page.body ?? page,{status:page.status ?? 200});
     }
     assert.equal(u.hostname,'sheets.googleapis.com');
+    if (decodeURIComponent(u.pathname).endsWith("/values/'假別明細'!A1:L")) {
+      assert.ok(requests.at(-2).pathname.includes('/' + u.pathname.split('/')[3] + '/values/'));
+      if (register?.status) return Response.json(register.body ?? {},{status:register.status});
+      return Response.json({values:register ?? []});
+    }
     assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:AC$/);
     assert.ok(values,'read attempted before authorizing a single file');
     return Response.json({values});
@@ -79,11 +85,107 @@ test('a single trusted reader report works without access to its private parent'
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
 });
+
+test('registered leave uses only the verified personal file and keeps each case and its daily details',async t=>{
+  const {name,month,register}=leaveFixture();
+  const account={...employee,name};
+  const requests=responses(t,[{files:[account]}],month,null,register);
+  const result=await loadReport('test-only',config);
+  assert.equal(result.leaveRegisterStatus,'ready');
+  assert.equal(result.rows.length,1);
+  assert.equal(result.rows[0].leaveRegister.annual.remaining,5);
+  const records=result.rows[0].leaveRegister.records;
+  assert.equal(records.find(row=>row.kind==='案件').remaining,12);
+  assert.deepEqual(records.filter(row=>row.kind==='登錄').map(row=>row.minutes),[480,480]);
+  assert.ok(requests.slice(1).every(url=>url.pathname.includes('/employee-fixture/values/')));
+});
+
+test('overview keys all leave and minutes by the verified monthly subjects',async t=>{
+  const {month,register}=leaveFixture('admin');
+  register.reverse(); register.unshift(register.pop());
+  responses(t,[{files:[administrator]}],month,null,register);
+  const report=await loadReport('test-only',config);
+  assert.equal(report.leaveRegisterStatus,'ready');
+  assert.deepEqual(report.rows.map(row=>row.leaveRegister.annual.remaining),[5,7]);
+  assert.deepEqual(report.rows[1].leaveRegister.records.map(row=>row.category),['產假']);
+});
+
+test('pending entries preserve unknown values, raw legacy label, known zero minutes and negative annual balance',async t=>{
+  const {name,month,register}=leaveFixture();
+  register[1].splice(6,3,'5.5','5','-0.5');
+  register.push(['小禾','案件','喪假','C-0003','','','','3','','','待核對：資料不完整','2026/11/30'],
+    ['小禾','登錄','公喪假','','2026/11/01','2026/11/01','','','','0','待核對：舊有名目','2026/11/30'],
+    ['小禾','留停','育嬰留職停薪','','2026/01/01','','','','','','進行中','2026/11/30']);
+  responses(t,[{files:[{...employee,name}]}],month,null,register);
+  const {rows:[row]}=await loadReport('test-only',config);
+  assert.equal(row.leaveRegister.annual.remaining,-0.5);
+  const pending=row.leaveRegister.records.find(item=>item.id==='C-0003');
+  assert.deepEqual([pending.used,pending.entitlement,pending.remaining,pending.status],[null,3,null,'待核對']);
+  assert.equal(row.leaveRegister.records.find(item=>item.category==='公喪假').minutes,0);
+  assert.equal(row.leaveRegister.records.find(item=>item.kind==='留停').end,'');
+});
+
+test('one pending employee may lack a settlement date without affecting other verified employees',async t=>{
+  const {month,register}=leaveFixture('admin');
+  const sheet=register.filter(row=>row[0]!=='小晴');
+  sheet.push(['小晴','特休','特休','','','','','','','','待核對：結算日期或姓名']);
+  sheet.push(['小禾','登錄','公喪假','','2026/11/02','2026/11/02','','','','0.016667','僅登錄','2026/11/30']);
+  sheet.push(['小禾','留停','育嬰留職停薪','','2026/11/05','','','','','','待核對：留停期間','2026/11/30']);
+  responses(t,[{files:[administrator]}],month,null,sheet);
+  const result=await loadReport('test-only',config);
+  assert.equal(result.leaveRegisterStatus,'ready');
+  assert.equal(result.rows[1].leaveRegister.annual.asOf,'');
+  assert.equal(result.rows[1].leaveRegister.annual.remaining,null);
+  assert.equal(result.rows[0].leaveRegister.records.find(row=>row.category==='公喪假').minutes,0.016667);
+  assert.equal(result.rows[0].leaveRegister.records.find(row=>row.kind==='留停').end,'');
+});
+
+for (const [description,mutate] of [
+  ['a later foreign employee', reg => reg.push([...reg[2]].map((v,i) => i === 0 ? '額外合成帳號' : v))],
+  ['a duplicate annual row', reg => reg.push(reg[1])],
+  ['an unexpected header', reg => {reg[0][3]='明細備註';}],
+  ['an unexpected record type', reg => {reg[3][1]='未知';}],
+  ['free text outside the published category names', reg => {reg[3][2]='測試備註';}],
+  ['unknown status text', reg => {reg[3][10]='私人備註示例';}],
+  ['invalid date', reg => {reg[3][4]='2026/02/30';}],
+  ['empty annual row', reg => {reg.splice(1,1);}],
+  ['unreconciled case with an authoritative remaining balance', reg => {reg[2][10]='待核對';}],
+  ['free text in a number column', reg => {reg[3][9]='問管理者';}],
+]) test('supplement excluded atomically for '+description,async t=>{
+  const {name,month,register}=leaveFixture();
+  mutate(register);
+  responses(t,[{files:[{...employee,name}]}],month,null,register);
+  const result=await loadReport('test-only',config);
+  assert.equal(result.leaveRegisterStatus,'invalid');
+  assert.equal(result.rows[0].leaveRegister,undefined);
+  assert.ok(result.rows[0].leave);
+  assert.equal(result.rows[0].actual,8);
+});
+
+for (const [description,response,state] of [
+  ['missing tab',{status:400,body:{error:{status:'INVALID_ARGUMENT',message:"Unable to parse range: '假別明細'!A1:L"}}},'missing'],
+  ['empty sheet',[],'missing'], ['header without records',[registerColumns],'missing'],
+  ['temporary server failure',{status:503},'unavailable'],
+]) test('legacy report remains available for '+description,async t=>{
+  const {month,name}=leaveFixture();
+  responses(t,[{files:[{...employee,name}]}],month,null,response);
+  const result=await loadReport('test-only',config);
+  assert.equal(result.leaveRegisterStatus,state);
+  assert.equal(result.rows[0].leaveRegister,undefined);
+  assert.equal(result.rows[0].leave.remaining,2400);
+});
+for (const [status,code] of [[401,'auth'],[403,'forbidden'],[404,'unavailable']]) {
+  test('revoked access during supplement read rejects the entire report ('+status+')',async t=>{
+    const {month,name}=leaveFixture();
+    responses(t,[{files:[{...employee,name}]}],month,null,{status});
+    await assert.rejects(loadReport('test-only',config),{code});
+  });
+}
 test('verified overview owner reads the admin view exclusively',async t=>{
   const requests=responses(t,[{files:[{...employee,ownedByMe:true},administrator]}],adminRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'admin');
-  assert.equal(requests.length,2);
+  assert.equal(requests.length,3);
   assert.equal(report.rows.length,1);
 });
 
@@ -92,7 +194,7 @@ test('the pinned reader can open the pinned overview with no ACL fields from Dri
   const requests = responses(t, [{files:[sharedOverview]}], adminRows(), 'test-overview-reader');
   const report = await loadReport('test-only',config);
   assert.equal(report.role, 'admin');
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.ok(requests[2].pathname.includes('/overview-fixture/'));
 });
 
@@ -203,12 +305,12 @@ test('invalid or expired token stops before sheet access',async t=>{
   assert.equal(requests.length,1);
 });
 
-test('weekly report uses one Sheets read, sorts weeks and preserves unknown values', async t => {
+test('weekly report shares the monthly Sheets read, sorts weeks and preserves unknown values', async t => {
   const monthly = employeeRows();
   monthly.find(row=>row[0]==='實際－應上 h')[1]='-0.50';
   const requests = responses(t, [{files:[employee]}], weeklySheet(monthly, [weekFields,nextWeek,firstWeek]));
   const {rows} = await loadReport('test-only', config);
-  assert.equal(requests.length,2);
+  assert.equal(requests.length,3);
   assert.equal(rows[0].difference,-0.5);
   assert.deepEqual(rows[0].weeks, [
     {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,pendingDays:1,status:'待核對',gap:null},
@@ -363,7 +465,7 @@ test('monthly rounded gap stays approximate when weekly dates are incomplete', a
   assert.deepEqual(row.weeks[0].gap,{hours:.25,seconds:900,estimated:true});
 });
 
-test('trusted overview exposes per-person known, missing and rounded gaps with one authorized read', async t => {
+test('trusted overview exposes per-person known, missing and rounded gaps', async t => {
   const people = [
     ['測試甲','月薪',8,9,2,11,1,0,'實際高於排班'],
     ['測試乙','月薪',8,'',2,'','',1,'待核對：打卡或假別'],
@@ -373,7 +475,7 @@ test('trusted overview exposes per-person known, missing and rounded gaps with o
   ];
   const requests = responses(t,[{files:[administrator]}],[...metaRows(administrator.name),fields,...people]);
   const {rows} = await loadReport('test-only',config);
-  assert.equal(requests.length,2);
+  assert.equal(requests.length,3);
   assert.ok(requests[1].pathname.includes('overview-fixture'));
   assert.deepEqual(rows.map(row=>row.gap),[
     {hours:0,seconds:0,estimated:false}, null, {hours:1,seconds:null,estimated:false},

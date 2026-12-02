@@ -1,7 +1,7 @@
 import { config } from './portal-config.mjs?v=manager-reader-2';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=annual-leave-1';
-import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=manager-reader-2';
+import { renderDashboard } from './hours-dashboard.mjs?v=leave-register-1';
+import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=leave-register-1';
 
 const notice = document.getElementById('notice');
 const report = document.getElementById('report');
@@ -69,7 +69,7 @@ async function readReport() {
   clearTimeout(deadlineTimer);
   clearReport();
   refresh.disabled = true;
-  notice.textContent = '正在讀取這個帳號可查閱的工時。';
+  notice.textContent = '正在讀取這個帳號可查閱的工時與假別。';
   deadlineTimer = setTimeout(() => {
     if (generation === attempt) signOut('讀取逾時，請重新登入。');
   }, 45000);
@@ -90,7 +90,7 @@ async function readReport() {
     document.body.classList.add('has-report');
     clearTimeout(deadlineTimer);
     refresh.disabled = false;
-    notice.textContent = '已讀取工時。使用共用裝置時，查詢完請登出。';
+    notice.textContent = '已讀取工時與假別。使用共用裝置時，查詢完請登出。';
   } catch (error) {
     if (attempt === generation) signOut(error instanceof HoursReportError ? error.message : '無法讀取查詢表。請稍後再試。');
   }
@@ -191,7 +191,7 @@ if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerp
       showLoadError();
       return;
     }
-    notice.textContent = '登入後可查看截至週末的月累計工時。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，本頁只查詢診所的工時核對檔。';
+    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，本頁只查詢診所分享給你的查詢檔。';
     login.hidden = false;
   };
   script.onerror = () => {

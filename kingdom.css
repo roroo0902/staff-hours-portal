@@ -213,13 +213,12 @@
     display: block;
     aspect-ratio: auto;
     min-height: 0;
-    padding: 17px 18px 116px;
-    background-color: #bfe8f1;
+    padding: 17px 18px 140px;
   }
   .level-heading { max-width: none; }
   .level-heading h1 { font-size: clamp(1.85rem, 7.7vw, 2.65rem); margin-top: 9px; }
   .clinic-label { font-size: .81rem; }
-  .level-scenery { top: auto; height: 116px; background-size: max(100%, 680px) auto; background-position: right bottom; }
+  .level-scenery { top: auto; height: 140px; background-size: max(100%, 680px) auto; background-position: right bottom; }
   .kingdom .access { grid-template-columns: 32px minmax(0, 1fr); padding: 15px 13px 17px; gap: 11px; }
   .question-block { width: 30px; height: 30px; font-size: 22px; border-width: 2px; }
   .kingdom .actions { gap: 7px; }

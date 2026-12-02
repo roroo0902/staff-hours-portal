@@ -35,7 +35,7 @@ button:focus-visible, select:focus-visible, a:focus-visible, .table-wrap:focus-v
 .period-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-weight: 700; color: var(--green); }
 .period-control select { min-height: 44px; max-width: 100%; min-width: 0; padding: 6px 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--muted); border-radius: 7px; }
 .selection-note { margin: 8px 0 16px; color: var(--muted); font-size: .92rem; }
-.metrics { margin: 16px 0; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.metrics { margin: 16px 0; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; }
 .metrics div { background: #f1f4ec; border: 1px solid var(--rule); border-radius: 10px; padding: 16px; }
 .metrics dt { color: var(--muted); font-size: .94rem; }
 .metrics dd { color: var(--green); margin-top: 6px; font-size: clamp(1.3rem,2.2vw,1.9rem); font-weight: 700; line-height: 1.3; }

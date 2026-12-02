@@ -12,6 +12,7 @@ const columns = {
   status: '核對狀態',
 };
 const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '待核天數', '核對狀態'];
+const preciseTotalHeader = '打卡＋加成合計（時:分:秒）';
 
 export const REPORT_SCOPES = [
   'https://www.googleapis.com/auth/drive.metadata.readonly',
@@ -124,7 +125,43 @@ function reportDate(value) {
   return value;
 }
 
-function attachWeeks(rows, table, period) {
+const isDuration = value => Number.isFinite(value) && value >= 0;
+
+function combinedSeconds(actual, premium) {
+  if (!isDuration(actual) || !isDuration(premium)) return null;
+  const seconds = Math.round((actual + premium) * 3600);
+  return Number.isSafeInteger(seconds) ? seconds : null;
+}
+
+// The monthly source is displayed to hundredths of an hour (half a display unit is 18 seconds).
+const matchesDisplayed = (hours, displayed) => Math.abs(hours - displayed) <= 0.00500001;
+
+function sourceSeconds(value, totalHours) {
+  if (totalHours === null || typeof value !== 'string') return null;
+  const duration = /^(\d+):([0-5]\d):([0-5]\d)$/.exec(value);
+  if (!duration) return null;
+  const seconds = Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]);
+  return Number.isSafeInteger(seconds) && matchesDisplayed(seconds / 3600, totalHours) ? seconds : null;
+}
+
+function monthlySecondsFromWeeks(row, periodStart, periodEnd) {
+  const weeks = row.weeks;
+  if (row.totalHours === null || weeks[0]?.start !== periodStart || weeks.at(-1)?.end !== periodEnd) return null;
+  let actual = 0;
+  let premium = 0;
+  const utc = date => Date.parse(date.replaceAll('/', '-'));
+  for (const [index, week] of weeks.entries()) {
+    if (week.totalSeconds === null || (index && utc(week.start) - utc(weeks[index - 1].end) !== 86400000)) return null;
+    actual += week.actual;
+    premium += week.premium;
+  }
+  const seconds = combinedSeconds(actual, premium);
+  if (seconds === null || !matchesDisplayed(actual, row.actual) || !matchesDisplayed(premium, row.premium) ||
+      !matchesDisplayed(seconds / 3600, row.totalHours)) return null;
+  return seconds;
+}
+
+function attachWeeks(rows, table, period, hasPreciseSource) {
   if (!table.some(row => row.some(cell => cell != null && cell !== ''))) return;
   if (!weekHeaders.every((header, index) => table[0][index] === header)) invalid();
   const byName = new Map(rows.map(row => [row.name, row]));
@@ -139,17 +176,21 @@ function attachWeeks(rows, table, period) {
     const start = reportDate(startValue);
     const end = reportDate(endValue);
     if (start > end || start < periodStart || end > periodEnd) invalid();
+    const worked = displayMetric(actual);
+    const extra = displayMetric(premium);
     employee.weeks.push({
-      week: Number(number), start, end, scheduled: displayMetric(scheduled), actual: displayMetric(actual),
-      premium: displayMetric(premium), difference: displayMetric(difference),
+      week: Number(number), start, end, scheduled: displayMetric(scheduled), actual: worked,
+      premium: extra, totalSeconds: combinedSeconds(worked, extra), difference: displayMetric(difference),
       pendingDays: displayMetric(pendingDays), status: status.trim(),
     });
   }
-  for (const {weeks} of rows) {
+  for (const employee of rows) {
+    const weeks = employee.weeks;
     weeks.sort((a, b) => a.week - b.week);
     weeks.forEach((row, index) => {
       if (row.week !== index + 1 || (index > 0 && row.start <= weeks[index - 1].end)) invalid();
     });
+    if (!hasPreciseSource) employee.totalSeconds = monthlySecondsFromWeeks(employee, periodStart, periodEnd);
   }
 }
 
@@ -158,7 +199,7 @@ function parseReport(values, role, title) {
   const weekTable = values.map(row => row.slice(11));
   // Sheets pads the monthly columns with empty strings when the weekly table is wider or taller.
   values = values.map(row => {
-    const monthly = row.slice(0, 10);
+    const monthly = row.slice(0, 11);
     while (monthly.length && (monthly.at(-1) == null || monthly.at(-1) === '')) monthly.pop();
     return monthly;
   });
@@ -171,6 +212,7 @@ function parseReport(values, role, title) {
   if (role === 'employee' && (values[4]?.[0] !== '項目' || values[4]?.[1] !== '目前累計' ||
       entries.some(row => row.length > 2))) invalid();
   const fieldRows = role === 'admin' ? entries : [entries.map(row => row[1])];
+  const preciseIndex = headers.indexOf(preciseTotalHeader);
   const rowNames = new Set();
   const rows = fieldRows.map(values => {
     const row = {};
@@ -181,12 +223,15 @@ function parseReport(values, role, title) {
     if (!row.name || !row.type || !row.status || rowNames.has(row.name)) invalid();
     if (role === 'employee' && prefix + row.name !== title) invalid();
     rowNames.add(row.name);
+    const total = displayMetric(values[headers.indexOf('含加成 h')]);
+    row.totalHours = [row.actual, row.premium, total].every(isDuration) ? total : null;
+    row.totalSeconds = sourceSeconds(values[preciseIndex], row.totalHours);
     row.weeks = [];
     return row;
   });
   if (!rows.length) invalid();
   const period = String(values[1][1]);
-  attachWeeks(rows, weekTable, period);
+  attachWeeks(rows, weekTable, period, preciseIndex !== -1);
   return {role, period, asOf: String(values[2][1]), rows};
 }
 

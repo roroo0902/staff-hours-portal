@@ -10,8 +10,9 @@ const logout = document.getElementById('logout');
 const fields = [
   ['scheduled', '應上班時數'],
   ['actual', '實際打卡工時'],
-  ['difference', '差額（實際－應上）'],
   ['premium', '加班加成時數'],
+  ['total', '打卡＋加成合計'],
+  ['difference', '差額（實際－應上）'],
 ];
 let accessToken = '';
 let expiresAt = 0;
@@ -65,7 +66,34 @@ function element(tag, content, className) {
   return node;
 }
 
+function clockDuration(seconds) {
+  if (seconds === 0) return '0 小時';
+  const wholeHours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds % 3600 / 60);
+  const parts = [];
+  if (wholeHours) parts.push(wholeHours + ' 小時');
+  if (wholeHours || minutes) parts.push(minutes + ' 分');
+  parts.push(seconds % 60 + ' 秒');
+  return parts.join(' ');
+}
+
+function recordedTotal(row) {
+  if (!Number.isFinite(row.actual) || !Number.isFinite(row.premium)) return '待核';
+  let value;
+  if (Number.isSafeInteger(row.totalSeconds) && row.totalSeconds >= 0) {
+    value = clockDuration(row.totalSeconds);
+  } else if (Number.isFinite(row.totalHours) && row.totalHours >= 0) {
+    value = row.totalHours > 0 && row.totalHours < 0.005 ? '少於 0.01 小時（約數）' : '約 ' + hours(row.totalHours);
+  } else {
+    return '待核';
+  }
+  const scheduleOnly = row.status === '待核對：缺班表' && row.pendingDays === 0;
+  const pending = row.pendingDays > 0 || (!scheduleOnly && /待|缺|暫|未/.test(row.status));
+  return pending ? '暫計 ' + value : value;
+}
+
 function metric(row, field) {
+  if (field === 'total') return recordedTotal(row);
   if (field !== 'difference') return hours(row[field]);
   const amount = row.difference;
   if (!Number.isFinite(amount)) return '待核';

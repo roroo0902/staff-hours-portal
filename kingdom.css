@@ -171,8 +171,9 @@
   box-shadow: inset 0 5px #f4c342;
 }
 .kingdom .metrics div:nth-child(2) { background: #e6f2e6; box-shadow: inset 0 5px #6ead74; }
-.kingdom .metrics div:nth-child(3) { background: #e5f1fc; box-shadow: inset 0 5px #80b7da; }
-.kingdom .metrics div:nth-child(4) { background: #fceade; box-shadow: inset 0 5px #ed995c; }
+.kingdom .metrics div:nth-child(3) { background: #fceade; box-shadow: inset 0 5px #ed995c; }
+.kingdom .metrics div:nth-child(4) { background: #f0ebfa; box-shadow: inset 0 5px #ad97d8; }
+.kingdom .metrics div:nth-child(5) { background: #e5f1fc; box-shadow: inset 0 5px #80b7da; }
 .kingdom .metrics dt { color: #44495b; font-weight: 650; }
 .kingdom .metrics dd { color: var(--night); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .kingdom .portal > footer { text-align: right; margin: 19px 2px 0; }
@@ -185,6 +186,7 @@
 .kingdom .privacy header { border-bottom: 4px solid var(--gold); padding-bottom: 10px; }
 .kingdom .privacy :is(h1, h2) { color: var(--night); }
 @media (min-width: 841px) {
+  .kingdom thead th { white-space: normal; }
   .kingdom tbody :is(th, td):nth-child(n+3):not(:last-child),
   .kingdom thead th:nth-child(n+3):not(:last-child) { text-align: right; }
 }

@@ -56,7 +56,7 @@ test('a single trusted reader report works without access to its private parent'
   const requests=responses(t,[{files:[impostor],nextPageToken:'p2'},{files:[employee]}], employeeRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'employee');
-  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',weeks:[]});
+  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,weeks:[]});
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
 });
@@ -122,8 +122,8 @@ test('weekly report uses one Sheets read, sorts weeks and preserves unknown valu
   assert.equal(requests.length,2);
   assert.equal(rows[0].difference,-0.5);
   assert.deepEqual(rows[0].weeks, [
-    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對'},
-    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',difference:-0.5,pendingDays:0,status:'已核對'},
+    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,pendingDays:1,status:'待核對'},
+    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',totalSeconds:null,difference:-0.5,pendingDays:0,status:'已核對'},
   ]);
 });
 
@@ -180,4 +180,110 @@ test('an unknown weekly subject is also rejected in the overview', async t => {
   responses(t,[{files:[administrator]}],sheet);
   await assert.rejects(loadReport('test-only',config),{code:'format'});
 });
+
+function monthlyComponents(actual, premium, total) {
+  const sheet = employeeRows();
+  for (const [header,value] of [['實際打卡 h',actual],['加班加成 h',premium],['含加成 h',total]]) {
+    sheet.find(row=>row[0]===header)[1]=value;
+  }
+  return sheet;
+}
+function weekComponents(week, workSeconds, premiumSeconds) {
+  const sheetRow = [...week];
+  sheetRow[5] = (workSeconds / 3600).toFixed(9);
+  sheetRow[6] = (premiumSeconds / 3600).toFixed(9);
+  return sheetRow;
+}
+
+test('exact totals carry past an hour and retain seconds lost in the rounded monthly display', async t => {
+  const first = weekComponents(firstWeek,3599,2);
+  const second = weekComponents(nextWeek,15,15);
+  first[4] = '';
+  first[9] = '待核對：缺班表';
+  responses(t,[{files:[employee]}],weeklySheet(monthlyComponents('1.00','0.00','1.01'),[weekFields,first,second]));
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.deepEqual(row.weeks.map(w=>w.totalSeconds),[3601,30]);
+  assert.equal(row.totalSeconds,3631);
+  assert.equal(row.totalHours,1.01);
+});
+
+test('complete weeks of confirmed zero still produce an exact monthly zero', async t => {
+  responses(t,[{files:[employee]}],weeklySheet(monthlyComponents(0,0,0),
+    [weekFields,weekComponents(firstWeek,0,0),weekComponents(nextWeek,0,0)]));
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.equal(row.totalHours,0);
+  assert.equal(row.totalSeconds,0);
+  assert.deepEqual(row.weeks.map(w=>w.totalSeconds),[0,0]);
+});
+
+const completeFirst = weekComponents(firstWeek,3600,0);
+const completeSecond = weekComponents(nextWeek,3600,0);
+for (const [scenario,monthly,weekly,approx] of [
+  ['legacy file with no weekly detail', [2,0,2], null, 2],
+  ['weekly coverage ends early', [2,0,2], [completeFirst], 2],
+  ['weekly coverage starts late', [2,0,2], [replace(completeFirst,2,'2026/01/02'),completeSecond], 2],
+  ['weekly coverage skips one date', [2,0,2], [completeFirst,replace(completeSecond,2,'2026/01/06')], 2],
+  ['one weekly component is missing', [2,0,2], [completeFirst,replace(completeSecond,6,'')], 2],
+  ['source F disagrees with weekly total', [2,0,2.25], [completeFirst,completeSecond], 2.25],
+  ['monthly components disagree even when their total matches', [1,1,2], [completeFirst,completeSecond], 2],
+  ['source F is empty', [2,0,''], [completeFirst,completeSecond], null],
+  ['source F is pending', [2,0,'待核對'], [completeFirst,completeSecond], null],
+  ['monthly actual is empty', ['',0,2], [completeFirst,completeSecond], null],
+  ['monthly premium is pending', [2,'待核對',2], [completeFirst,completeSecond], null],
+]) {
+  test(scenario+' preserves precision status', async t => {
+    const source = monthlyComponents(...monthly);
+    responses(t,[{files:[employee]}],weekly ? weeklySheet(source,[weekFields,...weekly]) : source);
+    const {rows:[row]} = await loadReport('test-only',config);
+    assert.equal(row.totalSeconds,null);
+    assert.equal(row.totalHours,approx);
+  });
+}
+
+test('older file with no total column still returns the rest of the month', async t => {
+  const sheet = monthlyComponents(2,0,2).filter(row=>row[0]!=='含加成 h');
+  responses(t,[{files:[employee]}],sheet);
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.equal(row.actual,2);
+  assert.equal(row.totalHours,null);
+  assert.equal(row.totalSeconds,null);
+});
+
+const preciseHeader = '打卡＋加成合計（時:分:秒）';
+test('monthly source duration takes precedence over weekly rounding even in a pending report', async t => {
+  const monthly = [...monthlyComponents(2,0,2),[preciseHeader,'2:00:01']];
+  responses(t,[{files:[employee]}],weeklySheet(monthly,[weekFields,completeFirst,completeSecond]));
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.equal(row.pendingDays,1);
+  assert.equal(row.totalSeconds,7201);
+  assert.deepEqual(row.weeks.map(w=>w.totalSeconds),[3600,3600]);
+});
+
+test('admin column K preserves an extended-hour duration and a separate confirmed zero', async t => {
+  const rows = [
+    ['測試成員甲','月薪',150,150,3.11,153.11,0,0,'相符','', '153:06:33'],
+    ['測試成員乙','月薪',0,0,0,0,0,0,'相符','', '0:00:00'],
+  ];
+  const sheet = [...metaRows(administrator.name),[...fields,preciseHeader],...rows];
+  responses(t,[{files:[administrator]}],sheet);
+  const result = await loadReport('test-only',config);
+  assert.deepEqual(result.rows.map(r=>r.totalSeconds),[551193,0]);
+});
+
+for (const [description,source,actual,premium,total] of [
+  ['blank','',2,0,2],
+  ['malformed','2:60:00',2,0,2],
+  ['disagrees with the displayed total','3:00:00',2,0,2],
+  ['monthly actual is missing','2:00:00','',0,2],
+  ['monthly premium is missing','2:00:00',2,'',2],
+  ['monthly F is missing','2:00:00',2,0,''],
+]) {
+  test('explicit precision field stays unknown when '+description, async t => {
+    const monthly = [...monthlyComponents(actual,premium,total),[preciseHeader,source]];
+    responses(t,[{files:[employee]}],weeklySheet(monthly,[weekFields,completeFirst,completeSecond]));
+    const {rows:[row]} = await loadReport('test-only',config);
+    assert.equal(row.totalSeconds,null);
+    assert.equal(row.totalHours,actual==='' || premium==='' || total==='' ? null : total);
+  });
+}
 

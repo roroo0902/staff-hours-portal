@@ -1,5 +1,5 @@
 import { config } from './portal-config.mjs?v=manager-reader-2';
-import { browserContext, copyPortalHome } from './login-browser.mjs';
+import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
 import { renderDashboard } from './hours-dashboard.mjs?v=annual-leave-1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=manager-reader-2';
 
@@ -153,7 +153,9 @@ function startLogin() {
 login.addEventListener('click', startLogin);
 refresh.addEventListener('click', readReport);
 logout.addEventListener('click', () => signOut(accessToken ? '已登出工時查詢。' : '已取消登入。'));
-window.addEventListener('pagehide', () => signOut('請重新登入查詢工時。'));
+window.addEventListener('pagehide', () => {
+  if (!browser.embedded) signOut('請重新登入查詢工時。');
+});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && accessToken && expired()) signOut('登入已到期，請重新登入。');
 });
@@ -161,8 +163,19 @@ document.addEventListener('visibilitychange', () => {
 if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerprint) {
   notice.textContent = '同頁登入尚待 Google 授權設定。你可以先從 Google 雲端硬碟查看工時。';
 } else if (browser.embedded) {
-  notice.textContent = embeddedNotice;
-  openLoginHelp();
+  if (/\bLine\//i.test(navigator.userAgent)) {
+    notice.textContent = '請開啟手機瀏覽器，再使用診所登記的 Google 帳號查詢工時。';
+    const external = document.createElement('a');
+    const url = new URL(portalHome);
+    url.searchParams.set('openExternalBrowser', '1');
+    external.href = url.href;
+    external.textContent = '開啟手機瀏覽器查詢工時';
+    login.before(external);
+    help.querySelector('summary').textContent = '點選後仍停在 LINE？';
+  } else {
+    notice.textContent = embeddedNotice;
+    openLoginHelp();
+  }
 } else {
   const script = document.createElement('script');
   script.src = 'https://accounts.google.com/gsi/client';

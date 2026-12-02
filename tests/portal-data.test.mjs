@@ -56,7 +56,7 @@ test('a single trusted reader report works without access to its private parent'
   const requests=responses(t,[{files:[impostor],nextPageToken:'p2'},{files:[employee]}], employeeRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'employee');
-  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,weeks:[]});
+  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[]});
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
 });
@@ -122,8 +122,8 @@ test('weekly report uses one Sheets read, sorts weeks and preserves unknown valu
   assert.equal(requests.length,2);
   assert.equal(rows[0].difference,-0.5);
   assert.deepEqual(rows[0].weeks, [
-    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,pendingDays:1,status:'待核對'},
-    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',totalSeconds:null,difference:-0.5,pendingDays:0,status:'已核對'},
+    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,pendingDays:1,status:'待核對',gap:null},
+    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',totalSeconds:null,difference:-0.5,pendingDays:0,status:'已核對',gap:{hours:0.5,seconds:1800,estimated:false}},
   ]);
 });
 
@@ -247,6 +247,63 @@ test('older file with no total column still returns the rest of the month', asyn
   assert.equal(row.actual,2);
   assert.equal(row.totalHours,null);
   assert.equal(row.totalSeconds,null);
+});
+
+test('month shortfall nets the whole period; neither premium nor weekly deficits are added', async t => {
+  const month = monthlyComponents('7.75','2.00','9.75');
+  const weeks = [
+    [data[0],1,'2026/01/01','2026/01/04',4,4.25,0,.25,0,'實際高於排班'],
+    [data[0],2,'2026/01/05','2026/01/11',4,3.5,2,'',1,'待核對：打卡或假別'],
+  ];
+  responses(t,[{files:[employee]}],weeklySheet(month,[weekFields,...weeks]));
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.deepEqual(row.gap,{hours:.25,seconds:900,estimated:true});
+  assert.deepEqual(row.weeks.map(w=>w.gap),[
+    {hours:0,seconds:0,estimated:false},
+    {hours:.5,seconds:1800,estimated:true},
+  ]);
+  assert.equal(row.totalSeconds,9.75 * 3600);
+});
+
+test('monthly rounded gap stays approximate when weekly dates are incomplete', async t => {
+  const source = monthlyComponents('7.75',2,9.75);
+  const wk = [data[0],1,'2026/01/01','2026/01/04',8,7.75,2,'',1,'待核對'];
+  responses(t,[{files:[employee]}],weeklySheet(source,[weekFields,wk]));
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.deepEqual(row.gap,{hours:.25,seconds:null,estimated:true});
+  assert.deepEqual(row.weeks[0].gap,{hours:.25,seconds:900,estimated:true});
+});
+
+test('trusted overview exposes per-person known, missing and rounded gaps with one authorized read', async t => {
+  const people = [
+    ['測試甲','月薪',8,9,2,11,1,0,'實際高於排班'],
+    ['測試乙','月薪',8,'',2,'','',1,'待核對：打卡或假別'],
+    ['測試丙','月薪',8,7,0,7,-1,0,'實際低於排班'],
+    ['測試丁','月薪',8,6,0,6,'','', '待核對：個人頁未載入完整日期'],
+    ['測試戊','月薪',8,8,0,8,0,0,'相符'],
+  ];
+  const requests = responses(t,[{files:[administrator]}],[...metaRows(administrator.name),fields,...people]);
+  const {rows} = await loadReport('test-only',config);
+  assert.equal(requests.length,2);
+  assert.ok(requests[1].pathname.includes('overview-fixture'));
+  assert.deepEqual(rows.map(row=>row.gap),[
+    {hours:0,seconds:0,estimated:false}, null, {hours:1,seconds:null,estimated:false},
+    null, {hours:0,seconds:null,estimated:false},
+  ]);
+});
+
+test('complete weekly input preserves a one-second monthly deficit hidden by source rounding', async t => {
+  const month = monthlyComponents('8.00','0.00','8.00');
+  month.find(row=>row[0]==='待核天數')[1]=0;
+  month.find(row=>row[0]==='核對狀態')[1]='實際低於排班';
+  const weeks = [
+    [data[0],1,'2026/01/01','2026/01/04',4,4,0,0,0,'相符'],
+    [data[0],2,'2026/01/05','2026/01/11',4,(4 - 1/3600).toFixed(9),0,(-1/3600).toFixed(9),0,'實際低於排班'],
+  ];
+  responses(t,[{files:[employee]}],weeklySheet(month,[weekFields,...weeks]));
+  const {rows:[row]} = await loadReport('test-only',config);
+  assert.deepEqual(row.gap,{hours:1/3600,seconds:1,estimated:false});
+  assert.equal(row.weeks[1].gap.seconds,1);
 });
 
 const preciseHeader = '打卡＋加成合計（時:分:秒）';

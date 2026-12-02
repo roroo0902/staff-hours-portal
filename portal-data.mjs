@@ -144,14 +144,37 @@ function sourceSeconds(value, totalHours) {
   return Number.isSafeInteger(seconds) && matchesDisplayed(seconds / 3600, totalHours) ? seconds : null;
 }
 
-function monthlySecondsFromWeeks(row, periodStart, periodEnd) {
-  const weeks = row.weeks;
-  if (row.totalHours === null || weeks[0]?.start !== periodStart || weeks.at(-1)?.end !== periodEnd) return null;
+function scheduleGap(row, exact, pending = awaitingReview(row)) {
+  const {scheduled, actual, status} = row;
+  if (!isDuration(scheduled) || !isDuration(actual) ||
+      /缺班表|未載入完整日期|分頁或輸入資料|週別來源/.test(status)) return null;
+  const hours = Math.max(0, scheduled - actual);
+  if (!exact) {
+    // Both monthly display values may be rounded by up to 0.005 h. A clear surplus guarantees zero.
+    const certainZero = actual - scheduled > .01000001;
+    return {hours, seconds: certainZero ? 0 : null, estimated: pending && hours > 0};
+  }
+  const seconds = Math.round(hours * 3600);
+  if (!Number.isSafeInteger(seconds)) return null;
+  return {hours: seconds / 3600, seconds, estimated: pending && seconds > 0};
+}
+
+function awaitingReview(row) {
+  return row.pendingDays !== 0 || /待|缺|暫|未/.test(row.status);
+}
+
+function coversMonth(weeks, periodStart, periodEnd) {
+  if (weeks[0]?.start !== periodStart || weeks.at(-1)?.end !== periodEnd) return false;
+  const utc = date => Date.parse(date.replaceAll('/', '-') + 'T00:00:00Z');
+  return weeks.every((week, i) => i === 0 || utc(week.start) - utc(weeks[i - 1].end) === 86400000);
+}
+
+function monthlySecondsFromWeeks(row) {
+  if (row.totalHours === null) return null;
   let actual = 0;
   let premium = 0;
-  const utc = date => Date.parse(date.replaceAll('/', '-'));
-  for (const [index, week] of weeks.entries()) {
-    if (week.totalSeconds === null || (index && utc(week.start) - utc(weeks[index - 1].end) !== 86400000)) return null;
+  for (const week of row.weeks) {
+    if (week.totalSeconds === null) return null;
     actual += week.actual;
     premium += week.premium;
   }
@@ -178,11 +201,13 @@ function attachWeeks(rows, table, period, hasPreciseSource) {
     if (start > end || start < periodStart || end > periodEnd) invalid();
     const worked = displayMetric(actual);
     const extra = displayMetric(premium);
-    employee.weeks.push({
+    const week = {
       week: Number(number), start, end, scheduled: displayMetric(scheduled), actual: worked,
       premium: extra, totalSeconds: combinedSeconds(worked, extra), difference: displayMetric(difference),
       pendingDays: displayMetric(pendingDays), status: status.trim(),
-    });
+    };
+    week.gap = scheduleGap(week, true);
+    employee.weeks.push(week);
   }
   for (const employee of rows) {
     const weeks = employee.weeks;
@@ -190,7 +215,16 @@ function attachWeeks(rows, table, period, hasPreciseSource) {
     weeks.forEach((row, index) => {
       if (row.week !== index + 1 || (index > 0 && row.start <= weeks[index - 1].end)) invalid();
     });
-    if (!hasPreciseSource) employee.totalSeconds = monthlySecondsFromWeeks(employee, periodStart, periodEnd);
+    if (!coversMonth(weeks, periodStart, periodEnd)) continue;
+    if (!hasPreciseSource) employee.totalSeconds = monthlySecondsFromWeeks(employee);
+    if (employee.gap && weeks.every(week => week.gap !== null)) {
+      const scheduled = weeks.reduce((sum, week) => sum + week.scheduled, 0);
+      const actual = weeks.reduce((sum, week) => sum + week.actual, 0);
+      if (matchesDisplayed(scheduled, employee.scheduled) && matchesDisplayed(actual, employee.actual)) {
+        const pending = awaitingReview(employee) || weeks.some(awaitingReview);
+        employee.gap = scheduleGap({...employee, scheduled, actual}, true, pending);
+      }
+    }
   }
 }
 
@@ -226,6 +260,7 @@ function parseReport(values, role, title) {
     const total = displayMetric(values[headers.indexOf('含加成 h')]);
     row.totalHours = [row.actual, row.premium, total].every(isDuration) ? total : null;
     row.totalSeconds = sourceSeconds(values[preciseIndex], row.totalHours);
+    row.gap = scheduleGap(row, false);
     row.weeks = [];
     return row;
   });

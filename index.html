@@ -4,23 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta name="theme-color" content="#173e36">
+  <meta name="theme-color" content="#a9def5">
   <title>月累計工時查詢</title>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./kingdom.css">
+  <link rel="icon" type="image/png" href="./assets/star.png">
   <script type="module" src="./app.mjs"></script>
 </head>
-<body>
-  <main>
-    <header>
-      <span class="clock" aria-hidden="true"></span>
-      <h1>月累計工時查詢</h1>
+<body class="kingdom">
+  <main class="portal">
+    <header class="level-banner">
+      <div class="level-scenery" aria-hidden="true"></div>
+      <div class="level-heading">
+        <p class="clinic-label"><img src="./assets/star.png" alt="" width="20" height="20">瑞恩中醫診所</p>
+        <h1><span>月累計</span><span>工時查詢</span></h1>
+      </div>
     </header>
     <section class="access" aria-label="工時查詢">
-      <p id="notice" role="status" aria-live="polite">正在準備查詢入口。</p>
-      <div class="actions">
-        <button id="login" type="button" hidden>使用 Google 帳號登入</button>
-        <button id="refresh" type="button" hidden>重新整理</button>
-        <button id="logout" type="button" class="secondary" hidden>登出</button>
+      <span class="question-block" aria-hidden="true">?</span>
+      <div class="account">
+        <p id="notice" role="status" aria-live="polite">正在準備查詢入口。</p>
+        <div class="actions">
+          <button id="login" type="button" hidden>使用 Google 帳號登入</button>
+          <button id="refresh" type="button" hidden>重新整理</button>
+          <button id="logout" type="button" class="secondary" hidden>登出</button>
+        </div>
       </div>
       <div class="fallback">
         <a id="drive" href="https://drive.google.com/drive/search?q=title%3A%E8%A8%BA%E6%89%80%E6%9C%88%E7%B4%AF%E8%A8%88%E5%B7%A5%E6%99%82%E6%9F%A5%E8%A9%A2">前往 Google 雲端硬碟查詢 <span aria-hidden="true">↗</span></a>

@@ -61,11 +61,24 @@ async function fingerprint(value) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function verifyOverviewReader(file, accessToken, signal) {
+  const owner = file.owners[0].permissionId;
+  const ids = file.permissionIds;
+  if (file.ownedByMe !== false || !Array.isArray(ids) || ids.length !== 2 || !ids.includes(owner)) {
+    throw new HoursReportError('forbidden');
+  }
+  const about = await readGoogle('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)', accessToken, signal);
+  const reader = about.user?.permissionId;
+  if (typeof reader !== 'string' || !reader || reader === owner || !ids.includes(reader)) {
+    throw new HoursReportError('forbidden');
+  }
+}
+
 async function findReport(accessToken, issuer, adminFingerprint, signal) {
   const url = new URL('https://www.googleapis.com/drive/v3/files');
   url.search = new URLSearchParams({
     q: `trashed = false and mimeType = '${mime}' and name contains '${prefix}'`,
-    fields: 'nextPageToken,incompleteSearch,files(id,name,mimeType,trashed,parents,owners(permissionId),ownedByMe,shortcutDetails)',
+    fields: 'nextPageToken,incompleteSearch,files(id,name,mimeType,trashed,parents,owners(permissionId),ownedByMe,permissionIds,shortcutDetails)',
     spaces: 'drive', corpora: 'user', pageSize: '100',
   }).toString();
   const personal = [];
@@ -83,9 +96,10 @@ async function findReport(accessToken, issuer, adminFingerprint, signal) {
       if (seenFiles.has(file.id)) continue;
       seenFiles.add(file.id);
       if (file.name === overview) {
-        if (await fingerprint(file.id) !== adminFingerprint || file.ownedByMe !== true) {
+        if (await fingerprint(file.id) !== adminFingerprint) {
           throw new HoursReportError('forbidden');
         }
+        if (file.ownedByMe !== true) await verifyOverviewReader(file, accessToken, signal);
         administrators.push(file);
       } else if (file.ownedByMe === false && file.name.length > prefix.length) {
         personal.push(file);

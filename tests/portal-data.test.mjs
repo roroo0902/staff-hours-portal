@@ -38,7 +38,7 @@ function weeklySheet(monthly, weekly) {
     return [...left,...weekly[i]];
   });
 }
-function responses(t, pages, values) {
+function responses(t, pages, values, viewerId) {
   const requests=[];
   t.mock.method(globalThis,'fetch',async (url,options) => {
     const u = new URL(url);
@@ -47,6 +47,11 @@ function responses(t, pages, values) {
     assert.equal(options.cache,'no-store');
     assert.equal(options.credentials,'omit');
     if(u.hostname === 'www.googleapis.com') {
+      if (u.pathname === '/drive/v3/about') {
+        assert.equal(u.searchParams.get('fields'), 'user(permissionId)');
+        assert.ok(viewerId, 'unexpected account identity request');
+        return Response.json({user: {permissionId: viewerId}});
+      }
       assert.equal(u.pathname,'/drive/v3/files');
       assert.match(u.searchParams.get('q'),/trashed = false/);
       const page = pages.shift();
@@ -75,6 +80,26 @@ test('verified overview owner reads the admin view exclusively',async t=>{
   assert.equal(report.role,'admin');
   assert.equal(requests.length,2);
   assert.equal(report.rows.length,1);
+});
+
+const sharedOverview = {...administrator, ownedByMe:false, permissionIds:['test-issuer','test-overview-reader']};
+test('the other directly authorized account can read the pinned overview', async t => {
+  const requests = responses(t, [{files:[sharedOverview]}], adminRows(), 'test-overview-reader');
+  const report = await loadReport('test-only',config);
+  assert.equal(report.role, 'admin');
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].pathname.includes('/overview-fixture/'));
+});
+
+for (const [label, candidate, viewer] of [
+  ['group access does not establish a direct overview reader', sharedOverview, 'test-group-member'],
+  ['an additional permission on the overview is rejected for a reader',
+    {...sharedOverview, permissionIds:[...sharedOverview.permissionIds,'test-extra']}, null],
+  ['a delegated reader still needs the pinned overview ID', {...sharedOverview,id:'copy-fixture'}, null],
+]) test(label, async t => {
+  const requests = responses(t, [{files:[candidate]}], null, viewer);
+  await assert.rejects(loadReport('test-only',config), {code:'forbidden'});
+  assert.ok(requests.every(url => url.hostname === 'www.googleapis.com'));
 });
 
 test('annual leave is keyed by name and stays separate from weekly hours',async t=>{

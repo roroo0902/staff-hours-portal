@@ -43,7 +43,7 @@ function weeklySheet(monthly, weekly) {
     return [...left,...weekly[i]];
   });
 }
-function responses(t, pages, values, viewerId, register) {
+function responses(t, pages, values, viewerId, register, history) {
   const requests=[];
   t.mock.method(globalThis,'fetch',async (url,options) => {
     const u = new URL(url);
@@ -65,6 +65,11 @@ function responses(t, pages, values, viewerId, register) {
       return Response.json(page.body ?? page,{status:page.status ?? 200});
     }
     assert.equal(u.hostname,'sheets.googleapis.com');
+    if (decodeURIComponent(u.pathname).endsWith("/values/'每月紀錄'!A1:H")) {
+      assert.ok(requests.at(-2).pathname.includes('/' + u.pathname.split('/')[3] + '/values/'));
+      if (history?.status) return Response.json(history.body??{},{status:history.status});
+      return Response.json({values:history??[]});
+    }
     if (decodeURIComponent(u.pathname).endsWith("/values/'假別明細'!A1:L")) {
       assert.ok(requests.at(-2).pathname.includes('/' + u.pathname.split('/')[3] + '/values/'));
       if (register?.status) return Response.json(register.body ?? {},{status:register.status});
@@ -98,6 +103,21 @@ test('registered leave uses only the verified personal file and keeps each case 
   assert.equal(records.find(row=>row.kind==='案件').remaining,12);
   assert.deepEqual(records.filter(row=>row.kind==='登錄').map(row=>row.minutes),[480,480]);
   assert.ok(requests.slice(1).every(url=>url.pathname.includes('/employee-fixture/values/')));
+});
+
+test('monthly history preserves fractions, zero and unknown',async t=>{
+  const f=leaveFixture();responses(t,[{files:[{...employee,name:f.name}]}],f.month,null,f.register,f.history);
+  const r=await loadReport('test-only',config);
+  assert.equal(r.historyStatus,'ready');
+  const [nov,apr]=r.rows[0].monthlyHistory;
+  assert.deepEqual([nov.days.特休,nov.days.病假,apr.days.病假,apr.entries[0].minutes],[1.5,0,null,240]);
+});
+for(const problem of ['foreign','duplicate','revoked']) test('monthly history rejects '+problem,async t=>{
+  const f=leaveFixture();
+  const history=problem==='revoked'?{status:403}:[...f.history,problem==='foreign'?['別人','2026/11','月結','病假','1']:f.history[1]];
+  responses(t,[{files:[{...employee,name:f.name}]}],f.month,null,f.register,history);
+  if(problem==='revoked') return assert.rejects(loadReport('test-only',config),{code:'forbidden'});
+  const r=await loadReport('test-only',config);assert.equal(r.historyStatus,'invalid');assert.equal(r.rows[0].monthlyHistory,undefined);
 });
 
 test('overview keys all leave and minutes by the verified monthly subjects',async t=>{
@@ -185,7 +205,7 @@ test('verified overview owner reads the admin view exclusively',async t=>{
   const requests=responses(t,[{files:[{...employee,ownedByMe:true},administrator]}],adminRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'admin');
-  assert.equal(requests.length,3);
+  assert.equal(requests.length,4);
   assert.equal(report.rows.length,1);
 });
 
@@ -194,7 +214,7 @@ test('the pinned reader can open the pinned overview with no ACL fields from Dri
   const requests = responses(t, [{files:[sharedOverview]}], adminRows(), 'test-overview-reader');
   const report = await loadReport('test-only',config);
   assert.equal(report.role, 'admin');
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
   assert.ok(requests[2].pathname.includes('/overview-fixture/'));
 });
 
@@ -310,7 +330,7 @@ test('weekly report shares the monthly Sheets read, sorts weeks and preserves un
   monthly.find(row=>row[0]==='實際－應上 h')[1]='-0.50';
   const requests = responses(t, [{files:[employee]}], weeklySheet(monthly, [weekFields,nextWeek,firstWeek]));
   const {rows} = await loadReport('test-only', config);
-  assert.equal(requests.length,3);
+  assert.equal(requests.length,4);
   assert.equal(rows[0].difference,-0.5);
   assert.deepEqual(rows[0].weeks, [
     {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,pendingDays:1,status:'待核對',gap:null},
@@ -475,7 +495,7 @@ test('trusted overview exposes per-person known, missing and rounded gaps', asyn
   ];
   const requests = responses(t,[{files:[administrator]}],[...metaRows(administrator.name),fields,...people]);
   const {rows} = await loadReport('test-only',config);
-  assert.equal(requests.length,3);
+  assert.equal(requests.length,4);
   assert.ok(requests[1].pathname.includes('overview-fixture'));
   assert.deepEqual(rows.map(row=>row.gap),[
     {hours:0,seconds:0,estimated:false}, null, {hours:1,seconds:null,estimated:false},

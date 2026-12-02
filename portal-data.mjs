@@ -1,4 +1,4 @@
-import { reportCategories } from './leave-categories.mjs?v=leave-register-1';
+import { reportCategories, monthlyCategories } from './leave-categories.mjs?v=monthly-leave-1';
 
 const prefix = '診所月累計工時查詢・';
 const overview = prefix + '全員總覽';
@@ -342,6 +342,38 @@ function attachRegister(report, values) {
   return 'ready';
 }
 
+export function attachMonthlyHistory(report, values) {
+  const headers=['姓名','月份','資料種類','假別','月結天數','日期','登錄分鐘','核對狀態'];
+  if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
+  if (!values.length) return 'missing';
+  if (values[0].length!==headers.length || !headers.every((h,i)=>values[0][i]===h)) invalid();
+  const grouped=new Map(report.rows.map(r=>[r.name,new Map()]));
+  for (const cells of values.slice(1)) {
+    if (!cells.some(v=>v!=null && v!=='')) continue;
+    const [name,month,kind,category,days,when,minutes,status]=cells;
+    const months=grouped.get(name);
+    if (!months || !/^\d{4}\/(?:0[1-9]|1[0-2])$/.test(month) || cells.length>8) invalid();
+    if (!months.has(month)) months.set(month,{month,days:{},entries:[]});
+    const record=months.get(month);
+    if (kind==='月結') {
+      if (!monthlyCategories.includes(category) || Object.hasOwn(record.days,category) || when || minutes || status) invalid();
+      record.days[category]=registerNumber(days);
+    } else if (kind==='登錄') {
+      if ((!monthlyCategories.includes(category) && category!=='假別待核') || days ||
+          !['已登錄','待核對'].includes(status) || !when || reportDate(when).slice(0,7)!==month) invalid();
+      const mins=registerNumber(minutes);
+      if ((mins===null && status!=='待核對') || mins>1440) invalid();
+      record.entries.push({category,date:when,minutes:mins,status});
+    } else invalid();
+  }
+  for (const months of grouped.values()) for (const r of months.values()) {
+    if (!monthlyCategories.every(c=>Object.hasOwn(r.days,c))) invalid();
+    r.entries.sort((a,b)=>a.date.localeCompare(b.date));
+  }
+  for (const row of report.rows) row.monthlyHistory=[...grouped.get(row.name).values()].sort((a,b)=>b.month.localeCompare(a.month));
+  return 'ready';
+}
+
 function parseReport(values, role, title) {
   if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
   const weekTable = values.map(row => row.slice(11, 21));
@@ -408,6 +440,16 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   } catch (error) {
     if (!(error instanceof HoursReportError) || !['format','service'].includes(error.code)) throw error;
     report.leaveRegisterStatus = error.code === 'format' ? 'invalid' : 'unavailable';
+  }
+  const historyRange="'每月紀錄'!A1:H";
+  const historyUrl=new URL(url);
+  historyUrl.pathname='/v4/spreadsheets/'+encodeURIComponent(file.id)+'/values/'+encodeURIComponent(historyRange);
+  try {
+    const response=await readGoogle(historyUrl,accessToken,signal,historyRange);
+    report.historyStatus=attachMonthlyHistory(report,response?.values??[]);
+  } catch(error) {
+    if (!(error instanceof HoursReportError) || !['format','service'].includes(error.code)) throw error;
+    report.historyStatus=error.code==='format'?'invalid':'unavailable';
   }
   return report;
 }

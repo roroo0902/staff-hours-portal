@@ -1,4 +1,5 @@
-import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-register-1';
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=monthly-leave-1';
+import { eightHourDays } from './leave-categories.mjs?v=monthly-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 const known = value => Number.isFinite(value) && value >= 0;
@@ -230,9 +231,7 @@ function monthlyCard(row, overtime) {
 }
 
 function leaveAmount(minutes) {
-  if (!Number.isSafeInteger(minutes)) return node('span', minutes || '待核對', 'state-tag');
-  const magnitude = Math.abs(minutes);
-  return durationClock((minutes < 0 ? '−' : '') + Math.floor(magnitude / 60), magnitude % 60);
+  return node('span', eightHourDays(minutes), Number.isSafeInteger(minutes) ? 'leave-days' : 'state-tag');
 }
 
 function leaveSettlement(date) {
@@ -247,7 +246,7 @@ function leaveFact(label, value) {
   return pair;
 }
 
-function personalLeave(leave, on) {
+function personalLeave(leave, on, openHistory) {
   const card = node('section', null, 'leave-card');
   const head = node('div', null, 'section-heading');
   head.append(node('h3', '我的特休'));
@@ -275,6 +274,9 @@ function personalLeave(leave, on) {
   });
   summary.append(balances, toggle);
   card.append(summary, facts);
+  const history = button('查看每月假別', 'lv-person-link');
+  on(history, 'click', openHistory);
+  card.append(history);
   return card;
 }
 
@@ -426,7 +428,7 @@ export function renderDashboard(host, data, isActive) {
       }));
     }
     if (overviewMode === 'leave') {
-      page.append(personalLeaveView(row, data.leaveRegisterStatus));
+      page.append(personalLeaveView(row, data.leaveRegisterStatus, data.historyStatus));
       return;
     }
     const cover = node('div', null, 'personal-cover');
@@ -490,7 +492,10 @@ export function renderDashboard(host, data, isActive) {
       return control;
     }
     actions.append(overtimeButton()); card.append(actions);
-    body.append(monthlyCard(row, overtimeButton()), personalLeave(row.leave, on), card); page.append(cover, body);
+    body.append(monthlyCard(row, overtimeButton()), personalLeave(row.leave, on, () => {
+      overviewMode='leave';
+      openPerson(row);
+    }), card); page.append(cover, body);
   }
 
   if (admin) overview();

@@ -22,7 +22,7 @@ const screenshots = process.argv.includes('--screenshots');
 async function main(role,width) {
   const context = await browser.newContext({viewport:{width,height:844},deviceScaleFactor:2,serviceWorkers:'block'});
   try {
-    const {name,month,register} = leaveFixture(role);
+    const {name,month,register,history} = leaveFixture(role);
     const id = role === 'admin' ? overview : 'anonymous-personal';
     const requested = [];
     await context.route('**/*',async route => {
@@ -47,7 +47,7 @@ async function main(role,width) {
       }
       if (url.origin!=='https://sheets.googleapis.com' || !url.pathname.startsWith('/v4/spreadsheets/'+id+'/values/')) return route.abort();
       const range=decodeURIComponent(url.pathname.split('/').at(-1));
-      const values = {"'工時核對'!A1:AC":month,"'假別明細'!A1:L":register}[range];
+      const values = {"'工時核對'!A1:AC":month,"'假別明細'!A1:L":register,"'每月紀錄'!A1:H":history}[range];
       if (!values) return route.abort();
       requested.push(range);
       return route.fulfill({headers,json:{values}});
@@ -57,7 +57,7 @@ async function main(role,width) {
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
     await page.getByRole('button',{name:role==='admin'?'假別總覽':'我的假別',exact:true}).click();
     const report = page.locator('#report');
-    assert.deepEqual(requested,["'工時核對'!A1:AC","'假別明細'!A1:L"]);
+    assert.deepEqual(requested,["'工時核對'!A1:AC","'假別明細'!A1:L","'每月紀錄'!A1:H"]);
     const layout = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth === innerWidth &&
       [...document.querySelectorAll('.lv-body,.lv-item,.lv-person,.lv-options')].every(n => n.scrollWidth<=n.clientWidth+1)));
     await layout();
@@ -70,11 +70,22 @@ async function main(role,width) {
       await select.selectOption('產假'); await page.getByText('沒有符合條件的紀錄。').waitFor();
       await input.fill(''); await page.getByRole('button',{name:'查看小晴的假別'}).click();
       await page.getByRole('heading',{name:'小晴的假別'}).waitFor();
+      await report.getByText('與月結相符',{exact:true}).waitFor();
+      await report.getByRole('button',{name:'案件與留停'}).click();
       assert.match(await report.innerText(),/2026\/11\/02 至 2026\/12\/27/);
       await page.getByRole('button',{name:'‹ 假別總覽'}).click();
       assert.equal(await select.inputValue(),'產假');
     } else {
       await page.getByRole('heading',{name:'小禾的假別'}).waitFor();
+      await report.getByText('與月結相符',{exact:true}).waitFor();
+      await report.getByLabel('查詢月份').selectOption('2026/04');
+      await report.locator('.mh-status').filter({hasText:'待核對'}).waitFor();
+      assert.match(await report.locator('.mh-detail').innerText(),/2026.04.10/);
+      if(width<=560) await report.getByRole('button',{name:/展開其他/}).click();
+      await report.getByRole('button',{name:'查看病假逐日明細'}).click();
+      await report.getByText('尚無月結資料',{exact:true}).waitFor();
+      await layout();
+      await report.getByRole('button',{name:'案件與留停'}).click();
       const text=await report.innerText();
       assert.doesNotMatch(text,/小晴|C-0001/);
       assert.match(text,/已休 5 天／本期共 10 天/); assert.match(text,/剩 12 天/);
@@ -86,6 +97,9 @@ async function main(role,width) {
       assert.match(await report.innerText(),/C-0001/); await layout();
       await page.getByRole('button',{name:'我的工時'}).click();
       await page.getByRole('heading',{name:'小禾的工時地圖'}).waitFor();
+      assert.match(await report.locator('.leave-balances').innerText(),/5 天/);
+      await page.getByRole('button',{name:'查看每月假別'}).click();
+      await report.getByText('與月結相符',{exact:true}).waitFor();
     }
     await layout();
     await page.getByRole('button',{name:'登出',exact:true}).click();
@@ -93,5 +107,5 @@ async function main(role,width) {
     console.log(role,width+'px OK');
   } finally { await context.close(); }
 }
-try { for (const width of [320,390,1180]) for (const role of ['admin','employee']) await main(role,width); }
+try { for (const width of [320,390,820,1180]) for (const role of ['admin','employee']) await main(role,width); }
 finally { await browser.close(); }

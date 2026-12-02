@@ -454,6 +454,37 @@
 .staff-link::after { content: "›"; color: #6f8490; }
 .staff-link:hover { text-decoration: underline; }
 .hours-dashboard .dashboard-body > .note { color: var(--dashboard-muted); font-size: .84rem; }
+.overview-nav { display: flex; gap: 24px; margin-inline: clamp(16px, 3.5vw, 42px); border-bottom: 1px solid var(--dashboard-line); }
+.overview-nav button { min-height: 48px; padding: 8px 3px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; }
+.overview-nav button[aria-pressed="true"] { color: #166956; border-color: #337e67; font-weight: 750; }
+.hours-dashboard .leave-table thead th:first-child { text-align: left; }
+.hours-dashboard .leave-table thead th:nth-child(4) { color: #205e4c; background: #e4f0e8; }
+.hours-dashboard .leave-table .leave-remaining { color: #206851; background: #f0f7f1; }
+.leave-table .overview-duration { font-size: 1.15rem; }
+.leave-card {
+  margin-top: 16px;
+  padding: 15px 20px;
+  border: 1px solid #b9d6c8;
+  border-left: 5px solid #39816a;
+  border-radius: 9px;
+  background: #f2f8f3;
+}
+.leave-card h3, .leave-balances > div:first-child dd, .leave-card .overview-duration { color: #1c6551; }
+.leave-summary { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 15px; margin-top: 10px; }
+.leave-balances { flex: 1 1 310px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 6px 14px; }
+.leave-balances > div { min-width: 0; }
+.leave-balances dt { color: #455e54; font-size: .86rem; }
+.leave-balances dd { margin-top: 2px; font-size: 1.3rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.leave-balances .overview-duration { font-size: clamp(1.7rem, 4.2vw, 2.35rem); line-height: 1.25; }
+.leave-balances .overview-duration small { font-size: .85rem; font-weight: 550; }
+.hours-dashboard .leave-toggle {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; padding: 5px 10px;
+  color: #275f4e; background: #fff; border: 1px solid #adcdbd; border-radius: 5px; font-size: .85rem; font-weight: 650;
+}
+.leave-toggle::after { content: ''; width: 6px; height: 6px; margin: -3px 2px 0 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.leave-toggle[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(225deg); }
+.leave-facts.report-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid #c8dbcf; margin-top: 12px; padding-top: 6px; }
+.leave-facts.report-facts > div { border: 0; }
 @media (max-width: 840px) {
   .hours-dashboard .overview-table-wrap { overflow: visible; background: none; border: 0; }
   .hours-dashboard .overview-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 9px; overflow: hidden; border: 1px solid var(--dashboard-line); border-radius: 8px; background: #fff; }
@@ -461,6 +492,7 @@
   .hours-dashboard .overview-table tbody td { display: block; min-width: 0; padding: 8px 12px; text-align: left; }
   .hours-dashboard .overview-table tbody td::before { display: block; color: var(--dashboard-muted); font-size: .78rem; }
   .hours-dashboard .overview-table tbody td:last-child { grid-column: 1 / -1; text-align: left; }
+  .hours-dashboard .leave-table tbody td:last-child { grid-column: auto; }
 }
 @media (max-width: 650px) {
   .kingdom.has-report .portal { width: calc(100% - 16px); margin-top: 8px; }
@@ -473,6 +505,10 @@
   .cover-period, .cover-title .cutoff { font-size: .76rem; }
   .dashboard-body { padding: 14px 10px; }
   .month-card, .week-card { padding: 13px; }
+  .leave-card { padding: 13px; }
+  .leave-balances { flex-basis: 100%; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); }
+  .leave-facts.report-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .leave-facts > div:first-child { grid-column: 1 / -1; }
   .month-pair { grid-template-columns: 1fr; gap: 9px; }
   .report-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; }
   .month-stat + .month-stat { padding: 9px 0 0; border: 0; border-top: 1px solid var(--dashboard-line); }

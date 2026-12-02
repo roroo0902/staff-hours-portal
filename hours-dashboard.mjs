@@ -69,6 +69,13 @@ export function overviewDuration(seconds, fallbackHours) {
   return { hours: Math.floor(totalMinutes / 60), minutes: totalMinutes % 60, approximate: !exact };
 }
 
+function durationClock(hours, minutes) {
+  const clock = node('span', null, 'overview-duration');
+  clock.append(node('b', hours), ' ', node('small', '小時'), ' ',
+    node('b', String(minutes).padStart(2, '0')), ' ', node('small', '分'));
+  return clock;
+}
+
 function durationCell(duration, label, className, noValue, state) {
   const cell = node('td', null, className);
   cell.dataset.label = label;
@@ -78,10 +85,7 @@ function durationCell(duration, label, className, noValue, state) {
   }
   if (state) cell.append(node('small', state, 'cell-state'), ' ');
   if (duration.approximate) cell.append('約 ');
-  const clock = node('span', null, 'overview-duration');
-  clock.append(node('b', duration.hours), ' ', node('small', '小時'), ' ',
-    node('b', String(duration.minutes).padStart(2, '0')), ' ', node('small', '分'));
-  cell.append(clock);
+  cell.append(durationClock(duration.hours, duration.minutes));
   if (!duration.hours && !duration.minutes) cell.classList.add('zero-duration');
   return cell;
 }
@@ -223,12 +227,62 @@ function monthlyCard(row, overtime) {
   return card;
 }
 
+function leaveAmount(minutes) {
+  if (!Number.isSafeInteger(minutes)) return node('span', minutes || '待核對', 'state-tag');
+  const magnitude = Math.abs(minutes);
+  return durationClock((minutes < 0 ? '−' : '') + Math.floor(magnitude / 60), magnitude % 60);
+}
+
+function leaveSettlement(date) {
+  return /^\d{4}\/\d{2}\/\d{2}$/.test(date) ? '特休結算至 ' + date : '特休結算日　' + (date || '待核對');
+}
+
+function leaveFact(label, value) {
+  const pair = node('div');
+  const description = node('dd');
+  description.append(value);
+  pair.append(node('dt', label), description);
+  return pair;
+}
+
+function personalLeave(leave, on) {
+  const card = node('section', null, 'leave-card');
+  const head = node('div', null, 'section-heading');
+  head.append(node('h3', '我的特休'));
+  card.append(head);
+  if (!leave) {
+    card.append(node('p', '特休資料尚未同步。', 'note'));
+    return card;
+  }
+  head.append(node('small', leaveSettlement(leave.asOf)));
+  const summary = node('div', null, 'leave-summary');
+  const balances = node('dl', null, 'leave-balances');
+  balances.append(leaveFact('剩餘可休', leaveAmount(leave.remaining)), leaveFact('到期日', leave.expires || '—'));
+  const toggle = button('查看特休明細', 'leave-toggle');
+  const facts = node('dl', null, 'leave-facts report-facts');
+  facts.id = 'personal-leave-facts';
+  facts.hidden = true;
+  facts.append(leaveFact('本期起日', leave.start || '—'), leaveFact('本期額度', leaveAmount(leave.entitlement)),
+    leaveFact('已休', leaveAmount(leave.used)));
+  toggle.setAttribute('aria-controls', facts.id);
+  toggle.setAttribute('aria-expanded', 'false');
+  on(toggle, 'click', () => {
+    facts.hidden = !facts.hidden;
+    toggle.setAttribute('aria-expanded', String(!facts.hidden));
+    toggle.textContent = facts.hidden ? '查看特休明細' : '收合特休明細';
+  });
+  summary.append(balances, toggle);
+  card.append(summary, facts);
+  return card;
+}
+
 export function renderDashboard(host, data, isActive) {
   if (!data || !Array.isArray(data.rows) || !data.rows.length ||
       !['employee', 'admin'].includes(data.role) || (data.role === 'employee' && data.rows.length !== 1)) {
     throw new Error('REPORT_FORMAT');
   }
   const admin = data.role === 'admin';
+  let overviewMode = 'hours';
   const weeks = reportWeeks(data);
   let selected = weeks.filter(week => !week.future && !week.missing).at(-1)?.number ?? null;
   const bar = node('div', null, 'dashboard-bar');
@@ -252,7 +306,68 @@ export function renderDashboard(host, data, isActive) {
     focusHeading();
   }
 
+  function staffCell(row) {
+    const name = node('th', null, 'name-cell');
+    name.scope = 'row';
+    const link = button(row.name, 'staff-link');
+    link.setAttribute('aria-label', '查看' + row.name + (overviewMode === 'leave' ? '的個人特休' : '的個人工時'));
+    on(link, 'click', () => openPerson(row));
+    name.append(link);
+    return name;
+  }
+
   function overview() {
+    const nav = node('nav', null, 'overview-nav');
+    nav.setAttribute('aria-label', '管理者總覽');
+    for (const [mode, label] of [['hours', '工時總覽'], ['leave', '特休總覽']]) {
+      const control = button(label);
+      control.setAttribute('aria-pressed', String(overviewMode === mode));
+      on(control, 'click', () => {
+        if (mode === overviewMode) return;
+        overviewMode = mode;
+        overview();
+        focusHeading();
+      });
+      nav.append(control);
+    }
+    page.replaceChildren(nav, overviewMode === 'leave' ? leaveOverview() : hoursOverview());
+  }
+
+  function leaveOverview() {
+    const content = node('div', null, 'dashboard-body');
+    const head = node('div', null, 'overview-head');
+    head.append(node('h2', '全員特休總覽'));
+    const dates = new Set(data.rows.map(row => row.leave?.asOf || '尚未同步'));
+    const splitDates = dates.size > 1;
+    head.append(node('p', splitDates ? '特休結算日依員工分列' : leaveSettlement([...dates][0]), 'period-meta'));
+    const wrap = node('div', null, 'overview-table-wrap');
+    const table = node('table', null, 'overview-table leave-table');
+    table.setAttribute('aria-label', '全員特休總覽');
+    const fields = [['entitlement', '本期額度'], ['used', '已休'], ['remaining', '剩餘特休'], ['expires', '到期日']];
+    if (splitDates) fields.push(['asOf', '特休結算日']);
+    const header = table.createTHead().insertRow();
+    for (const label of ['姓名', ...fields.map(([, label]) => label)]) {
+      const th = node('th', label);
+      th.scope = 'col'; header.append(th);
+    }
+    const body = table.createTBody();
+    for (const row of data.rows) {
+      const line = body.insertRow();
+      line.append(staffCell(row));
+      for (const [key, label] of fields) {
+        const value = row.leave?.[key] ?? '尚未同步';
+        const cell = node('td');
+        cell.dataset.label = label;
+        if (key === 'remaining') cell.className = 'leave-remaining';
+        cell.append(key === 'expires' || key === 'asOf' ? value || '—' : leaveAmount(value));
+        line.append(cell);
+      }
+    }
+    wrap.append(table); content.append(head, wrap);
+    return content;
+  }
+
+  function hoursOverview() {
     const content = node('div', null, 'dashboard-body');
     const head = node('div', null, 'overview-head');
     const title = node('div');
@@ -279,11 +394,7 @@ export function renderDashboard(host, data, isActive) {
       const body = table.createTBody();
       for (const row of data.rows) {
         const line = body.insertRow();
-        const name = node('th', null, 'name-cell'); name.scope = 'row';
-        const link = button(row.name, 'staff-link');
-        link.setAttribute('aria-label', '查看' + row.name + '的個人工時');
-        on(link, 'click', () => openPerson(row));
-        name.append(link); line.append(name);
+        line.append(staffCell(row));
         const weekly = row.weeks?.find(item => item.week === selected);
         for (const [prefix, entry] of [['本月', row], ['本週', weekly]]) {
           const absent = entry ? '待核' : week?.future ? '未到期' : week ? '待核' : '—';
@@ -314,14 +425,14 @@ export function renderDashboard(host, data, isActive) {
     updateTable();
     content.append(head, wrap, node('p', (weeks.length ? '' : '目前沒有每週明細。') +
       '工時四捨五入至整分鐘。排班缺口按同期應上與實際打卡計算，加班加成另計入合計。', 'note'));
-    page.replaceChildren(content);
+    return content;
   }
 
   function personal(row, initialWeek) {
     page.replaceChildren();
     if (admin) {
       const nav = node('div', null, 'dashboard-nav');
-      const back = button('‹ 全員總覽', 'back-to-roster');
+      const back = button(overviewMode === 'leave' ? '‹ 特休總覽' : '‹ 全員總覽', 'back-to-roster');
       on(back, 'click', () => { overview(); focusHeading(); });
       const label = node('label', '查看員工', 'staff-select');
       const picker = node('select');
@@ -393,7 +504,7 @@ export function renderDashboard(host, data, isActive) {
       return control;
     }
     actions.append(overtimeButton()); card.append(actions);
-    body.append(monthlyCard(row, overtimeButton()), card); page.append(cover, body);
+    body.append(monthlyCard(row, overtimeButton()), personalLeave(row.leave, on), card); page.append(cover, body);
   }
 
   if (admin) overview();

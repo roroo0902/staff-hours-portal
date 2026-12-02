@@ -12,6 +12,7 @@ const columns = {
   status: '核對狀態',
 };
 const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '待核天數', '核對狀態'];
+const leaveHeaders = ['姓名', '特休結算日', '本期特休起日', '本期特休額度（分鐘）', '本期已休（分鐘）', '剩餘特休（分鐘）', '特休到期日'];
 const preciseTotalHeader = '打卡＋加成合計（時:分:秒）';
 
 export const REPORT_SCOPES = [
@@ -228,9 +229,40 @@ function attachWeeks(rows, table, period, hasPreciseSource) {
   }
 }
 
+function leaveMinutes(value, signed = false) {
+  if (value === '待填約定工時' || value === '待核對月結') return value;
+  const text = String(value ?? '').trim();
+  if (!/^-?\d+$/.test(text)) return '待核對';
+  const minutes = Number(text);
+  return Number.isSafeInteger(minutes) && (signed || minutes >= 0) ? minutes : '待核對';
+}
+
+function leaveDate(value) {
+  if (!value) return '';
+  if (!/^\d{4}\/\d{2}\/\d{2}$/.test(value)) return '待核對';
+  return reportDate(value);
+}
+
+function attachLeave(rows, table) {
+  if (!table.some(row => row.some(cell => cell != null && cell !== ''))) return;
+  if (!leaveHeaders.every((header, i) => table[0]?.[i] === header)) invalid();
+  const people = new Map(rows.map(row => [row.name, row]));
+  for (const cells of table.slice(1)) {
+    if (!cells.some(cell => cell != null && cell !== '')) continue;
+    const [name, asOf, start, entitlement, used, remaining, expires] = cells;
+    const person = people.get(name);
+    if (!person || person.leave) invalid();
+    person.leave = {
+      asOf: leaveDate(asOf), start: leaveDate(start), expires: leaveDate(expires),
+      entitlement: leaveMinutes(entitlement), used: leaveMinutes(used), remaining: leaveMinutes(remaining, true),
+    };
+  }
+}
+
 function parseReport(values, role, title) {
   if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
-  const weekTable = values.map(row => row.slice(11));
+  const weekTable = values.map(row => row.slice(11, 21));
+  const leaveTable = values.map(row => row.slice(22, 29));
   // Sheets pads the monthly columns with empty strings when the weekly table is wider or taller.
   values = values.map(row => {
     const monthly = row.slice(0, 11);
@@ -262,11 +294,13 @@ function parseReport(values, role, title) {
     row.totalSeconds = sourceSeconds(values[preciseIndex], row.totalHours);
     row.gap = scheduleGap(row, false);
     row.weeks = [];
+    row.leave = null;
     return row;
   });
   if (!rows.length) invalid();
   const period = String(values[1][1]);
   attachWeeks(rows, weekTable, period, preciseIndex !== -1);
+  attachLeave(rows, leaveTable);
   return {role, period, asOf: String(values[2][1]), rows};
 }
 
@@ -276,7 +310,7 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   const admin = config?.adminFileFingerprint?.toLowerCase();
   if (![issuer, admin].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) throw new HoursReportError('config');
   const {role, file} = await findReport(accessToken, issuer, admin, signal);
-  const range = encodeURIComponent("'工時核對'!A1:U");
+  const range = encodeURIComponent("'工時核對'!A1:AC");
   const url = new URL('https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + range);
   url.searchParams.set('valueRenderOption', 'FORMATTED_VALUE');
   const result = await readGoogle(url, accessToken, signal);

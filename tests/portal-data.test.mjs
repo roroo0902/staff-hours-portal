@@ -19,6 +19,15 @@ const employeeRows = () => [...metaRows(employee.name), ['項目','目前累計'
 const adminRows = () => [...metaRows(administrator.name), fields, data];
 const weekFields = ['員工','週次','起日','迄日','應上班 h','實際打卡 h','加班加成 h','差額 h','待核天數','核對狀態'];
 const firstWeek = [data[0], '1', '2026/01/01', '2026/01/04', '8.00', '', '0.00', '', '1', '待核對'];
+const leaveFields = ['姓名','特休結算日','本期特休起日','本期特休額度（分鐘）','本期已休（分鐘）','剩餘特休（分鐘）','特休到期日'];
+const exampleLeave = [data[0],'2026/01/31','2025/05/01','3330','1380','1950','2026/04/30'];
+function withLeave(month, entries) {
+  for (const [i, cells] of [leaveFields,...entries].entries()) {
+    while (month[i].length < 22) month[i].push('');
+    month[i].push(...cells);
+  }
+  return month;
+}
 const nextWeek = [data[0], '2', '2026/01/05', '2026/01/11', '4.00', '3.50', '待核對', '-0.50', '0', '已核對'];
 function weeklySheet(monthly, weekly) {
   monthly[1][1] = '2026/01/01 ～ 2026/01/11';
@@ -45,7 +54,7 @@ function responses(t, pages, values) {
       return Response.json(page.body ?? page,{status:page.status ?? 200});
     }
     assert.equal(u.hostname,'sheets.googleapis.com');
-    assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:U$/);
+    assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:AC$/);
     assert.ok(values,'read attempted before authorizing a single file');
     return Response.json({values});
   });
@@ -56,7 +65,7 @@ test('a single trusted reader report works without access to its private parent'
   const requests=responses(t,[{files:[impostor],nextPageToken:'p2'},{files:[employee]}], employeeRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'employee');
-  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[]});
+  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[],leave:null});
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
 });
@@ -66,6 +75,38 @@ test('verified overview owner reads the admin view exclusively',async t=>{
   assert.equal(report.role,'admin');
   assert.equal(requests.length,2);
   assert.equal(report.rows.length,1);
+});
+
+test('annual leave is keyed by name and stays separate from weekly hours',async t=>{
+  const second = '第二測試帳號';
+  const month = [...adminRows(),[second,...data.slice(1)]];
+  const sheet = withLeave(weeklySheet(month,[weekFields,firstWeek]),
+    [[second,'2026/01/31','','0','0','0',''],exampleLeave]);
+  responses(t,[{files:[administrator]}],sheet);
+  const {rows} = await loadReport('test-only',config);
+  assert.deepEqual(rows[0].leave,{asOf:'2026/01/31',start:'2025/05/01',expires:'2026/04/30',entitlement:3330,used:1380,remaining:1950});
+  assert.equal(rows[0].weeks.length,1);
+  assert.deepEqual(rows[1].leave,{asOf:'2026/01/31',start:'',expires:'',entitlement:0,used:0,remaining:0});
+});
+
+for (const [label,values,expected] of [
+  ['missing work agreement',['待填約定工時','0','待填約定工時'],['待填約定工時',0,'待填約定工時']],
+  ['unreconciled leave month',['480','待核對月結','待核對月結'],[480,'待核對月結','待核對月結']],
+  ['overdrawn balance',['480','510','-30'],[480,510,-30]],
+  ['unusable values',['','-15','#N/A'],['待核對','待核對','待核對']],
+]) test(label,async t=>{
+  const leave = [...exampleLeave]; leave.splice(3,3,...values);
+  responses(t,[{files:[employee]}],withLeave(employeeRows(),[leave]));
+  const {rows:[{leave:actual}]} = await loadReport('test-only',config);
+  assert.deepEqual([actual.entitlement,actual.used,actual.remaining],expected);
+});
+
+for (const [label,entries] of [
+  ['foreign annual leave in a personal file',[[ '其他測試帳號',...exampleLeave.slice(1) ]]],
+  ['duplicate annual leave for a person',[exampleLeave,exampleLeave]],
+]) test(label,async t=>{
+  responses(t,[{files:[employee]}],withLeave(employeeRows(),entries));
+  await assert.rejects(loadReport('test-only',config),{code:'format'});
 });
 for(const [label, files, error] of [
   ['unrecognized owner',[{...employee,owners:[{permissionId:'untrusted'}]}],'unavailable'],

@@ -1,6 +1,6 @@
 import { config } from './portal-config.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=overtime-gif-1';
-import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=milestones-1';
+import { renderDashboard } from './hours-dashboard.mjs?v=annual-leave-1';
+import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=annual-leave-1';
 
 const notice = document.getElementById('notice');
 const report = document.getElementById('report');

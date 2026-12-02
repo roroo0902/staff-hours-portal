@@ -36,6 +36,7 @@ function signOut(message) {
   refresh.hidden = true;
   refresh.disabled = false;
   logout.hidden = true;
+  logout.textContent = '登出';
   login.disabled = false;
   login.textContent = '使用 Google 帳號登入';
   login.classList.remove('switch');
@@ -152,11 +153,12 @@ async function readReport() {
 function startLogin() {
   signOut('請選擇診所登記的 Google 帳號，並允許讀取查詢表。');
   const attempt = generation;
-  login.disabled = true;
+  login.textContent = '重新選擇 Google 帳號';
+  logout.textContent = '取消登入';
+  logout.hidden = false;
   const failed = () => {
     if (generation === attempt) signOut('登入未完成，請重新選擇 Google 帳號。');
   };
-  deadlineTimer = setTimeout(failed, 120000);
   try {
     // 每次按下登入都建立獨立 callback，讓先前視窗晚回來的結果失效。
     const oauth = window.google.accounts.oauth2;
@@ -174,16 +176,14 @@ function startLogin() {
           failed();
           return;
         }
-        clearTimeout(deadlineTimer);
         accessToken = response.access_token;
         const duration = Math.min(seconds, 15 * 60) * 1000;
         expiresAt = Date.now() + duration;
         expiryTimer = setTimeout(() => signOut('登入已到期，請重新登入。'), duration);
-        login.disabled = false;
         login.textContent = '切換帳號';
         login.classList.add('switch');
         refresh.hidden = false;
-        logout.hidden = false;
+        logout.textContent = '登出';
         void readReport();
       },
     });
@@ -195,7 +195,7 @@ function startLogin() {
 
 login.addEventListener('click', startLogin);
 refresh.addEventListener('click', readReport);
-logout.addEventListener('click', () => signOut('已登出工時查詢。'));
+logout.addEventListener('click', () => signOut(accessToken ? '已登出工時查詢。' : '已取消登入。'));
 window.addEventListener('pagehide', () => signOut('請重新登入查詢工時。'));
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && accessToken && expired()) signOut('登入已到期，請重新登入。');

@@ -42,6 +42,11 @@ th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--rul
 thead th { background: #edf2ea; color: var(--green); font-weight: 700; white-space: nowrap; }
 tbody th { color: var(--green); }
 .note { margin-top: 8px; }
+footer { margin-top: 18px; font-size: .92rem; }
+footer a, .privacy a { color: var(--green); text-underline-offset: .2em; }
+.privacy { max-width: 44rem; }
+.privacy h2 { margin: 1.3em 0 .25em; }
+.privacy p + p { margin-top: .65em; }
 @media (max-width: 660px) {
   main { width: calc(100% - 24px); }
   .metrics { grid-template-columns: 1fr; gap: 6px; }

@@ -4,7 +4,11 @@ import {createHash} from 'node:crypto';
 import {loadReport} from '../portal-data.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
-const config = {issuerFingerprint: hash('test-issuer'), adminFileFingerprint: hash('overview-fixture')};
+const config = {
+  issuerFingerprint: hash('test-issuer'),
+  adminFileFingerprint: hash('overview-fixture'),
+  adminReaderFingerprint: hash('test-overview-reader'),
+};
 const prefix = '診所月累計工時查詢・';
 const fields = ['員工','類型','應上班 h','實際打卡 h','加班加成 h','含加成 h','實際－應上 h','待核天數','核對狀態','待核日期（日）'];
 const data = ['測試帳號','月薪','8.00','','0.00','','','1','待核對',''];
@@ -54,6 +58,7 @@ function responses(t, pages, values, viewerId) {
       }
       assert.equal(u.pathname,'/drive/v3/files');
       assert.match(u.searchParams.get('q'),/trashed = false/);
+      assert.doesNotMatch(u.searchParams.get('fields'), /permissionIds/);
       const page = pages.shift();
       assert.ok(page, 'too many list requests');
       return Response.json(page.body ?? page,{status:page.status ?? 200});
@@ -82,8 +87,8 @@ test('verified overview owner reads the admin view exclusively',async t=>{
   assert.equal(report.rows.length,1);
 });
 
-const sharedOverview = {...administrator, ownedByMe:false, permissionIds:['test-issuer','test-overview-reader']};
-test('the other directly authorized account can read the pinned overview', async t => {
+const sharedOverview = {...administrator, ownedByMe:false};
+test('the pinned reader can open the pinned overview with no ACL fields from Drive', async t => {
   const requests = responses(t, [{files:[sharedOverview]}], adminRows(), 'test-overview-reader');
   const report = await loadReport('test-only',config);
   assert.equal(report.role, 'admin');
@@ -92,12 +97,31 @@ test('the other directly authorized account can read the pinned overview', async
 });
 
 for (const [label, candidate, viewer] of [
-  ['group access does not establish a direct overview reader', sharedOverview, 'test-group-member'],
-  ['an additional permission on the overview is rejected for a reader',
-    {...sharedOverview, permissionIds:[...sharedOverview.permissionIds,'test-extra']}, null],
+  ['group access does not identify the designated overview reader', sharedOverview, 'test-group-member'],
+  ['an unpinned direct reader with an otherwise matching ACL cannot open the overview',
+    {...sharedOverview, permissionIds:['test-issuer','test-extra']}, 'test-extra'],
   ['a delegated reader still needs the pinned overview ID', {...sharedOverview,id:'copy-fixture'}, null],
 ]) test(label, async t => {
   const requests = responses(t, [{files:[candidate]}], null, viewer);
+  await assert.rejects(loadReport('test-only',config), {code:'forbidden'});
+  assert.ok(requests.every(url => url.hostname === 'www.googleapis.com'));
+});
+
+test('the configured reader still needs the independently verified issuer', async t => {
+  const candidate = {...sharedOverview, owners:[{permissionId:'untrusted'}]};
+  const requests = responses(t, [{files:[candidate]}]);
+  await assert.rejects(loadReport('test-only',config), {code:'unavailable'});
+  assert.equal(requests.length, 1);
+});
+
+test('an unconfigured reader cannot use an accessible overview', async t => {
+  const requests = responses(t, [{files:[sharedOverview]}]);
+  await assert.rejects(loadReport('test-only',{...config, adminReaderFingerprint:undefined}), {code:'forbidden'});
+  assert.equal(requests.length, 1);
+});
+
+test('an employee who can also see the overview cannot escalate to it', async t => {
+  const requests = responses(t, [{files:[employee, sharedOverview]}], null, 'test-employee');
   await assert.rejects(loadReport('test-only',config), {code:'forbidden'});
   assert.ok(requests.every(url => url.hostname === 'www.googleapis.com'));
 });
@@ -136,7 +160,6 @@ for (const [label,entries] of [
 for(const [label, files, error] of [
   ['unrecognized owner',[{...employee,owners:[{permissionId:'untrusted'}]}],'unavailable'],
   ['missing owner', [{...employee,owners:[]}], 'unavailable'],
-  ['non-owner viewing admin file',[{...administrator,ownedByMe:false},employee],'forbidden'],
   ['same-title unverified admin id',[{...administrator,id:'copy-fixture'}],'forbidden'],
   ['multiple reader files',[employee,file('another-fixture','另一測試')],'ambiguous'],
   ['an owned individual file is no evidence of the admin role',[{...employee,ownedByMe:true}],'unavailable'],

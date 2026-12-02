@@ -61,24 +61,20 @@ async function fingerprint(value) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function verifyOverviewReader(file, accessToken, signal) {
-  const owner = file.owners[0].permissionId;
-  const ids = file.permissionIds;
-  if (file.ownedByMe !== false || !Array.isArray(ids) || ids.length !== 2 || !ids.includes(owner)) {
-    throw new HoursReportError('forbidden');
-  }
+async function verifyOverviewReader(accessToken, readerFingerprint, signal) {
+  if (!readerFingerprint) throw new HoursReportError('forbidden');
   const about = await readGoogle('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)', accessToken, signal);
   const reader = about.user?.permissionId;
-  if (typeof reader !== 'string' || !reader || reader === owner || !ids.includes(reader)) {
+  if (typeof reader !== 'string' || !reader || await fingerprint(reader) !== readerFingerprint) {
     throw new HoursReportError('forbidden');
   }
 }
 
-async function findReport(accessToken, issuer, adminFingerprint, signal) {
+async function findReport(accessToken, issuer, adminFingerprint, readerFingerprint, signal) {
   const url = new URL('https://www.googleapis.com/drive/v3/files');
   url.search = new URLSearchParams({
     q: `trashed = false and mimeType = '${mime}' and name contains '${prefix}'`,
-    fields: 'nextPageToken,incompleteSearch,files(id,name,mimeType,trashed,parents,owners(permissionId),ownedByMe,permissionIds,shortcutDetails)',
+    fields: 'nextPageToken,incompleteSearch,files(id,name,mimeType,trashed,owners(permissionId),ownedByMe,shortcutDetails)',
     spaces: 'drive', corpora: 'user', pageSize: '100',
   }).toString();
   const personal = [];
@@ -99,7 +95,10 @@ async function findReport(accessToken, issuer, adminFingerprint, signal) {
         if (await fingerprint(file.id) !== adminFingerprint) {
           throw new HoursReportError('forbidden');
         }
-        if (file.ownedByMe !== true) await verifyOverviewReader(file, accessToken, signal);
+        if (file.ownedByMe !== true) {
+          // Verify the signed-in account itself. A reader does not need to enumerate the file's ACL.
+          await verifyOverviewReader(accessToken, readerFingerprint, signal);
+        }
         administrators.push(file);
       } else if (file.ownedByMe === false && file.name.length > prefix.length) {
         personal.push(file);
@@ -322,8 +321,9 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   if (typeof accessToken !== 'string' || !accessToken.trim()) throw new HoursReportError('auth');
   const issuer = config?.issuerFingerprint?.toLowerCase();
   const admin = config?.adminFileFingerprint?.toLowerCase();
+  const reader = config?.adminReaderFingerprint?.toLowerCase();
   if (![issuer, admin].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) throw new HoursReportError('config');
-  const {role, file} = await findReport(accessToken, issuer, admin, signal);
+  const {role, file} = await findReport(accessToken, issuer, admin, reader, signal);
   const range = encodeURIComponent("'工時核對'!A1:AC");
   const url = new URL('https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + range);
   url.searchParams.set('valueRenderOption', 'FORMATTED_VALUE');

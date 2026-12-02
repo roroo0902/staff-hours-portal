@@ -1,7 +1,7 @@
-import { config } from './portal-config.mjs';
+import { config } from './portal-config.mjs?v=manager-reader-2';
 import { browserContext, copyPortalHome } from './login-browser.mjs';
 import { renderDashboard } from './hours-dashboard.mjs?v=annual-leave-1';
-import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=annual-leave-1';
+import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=manager-reader-2';
 
 const notice = document.getElementById('notice');
 const report = document.getElementById('report');

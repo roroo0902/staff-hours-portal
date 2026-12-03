@@ -6,6 +6,7 @@ import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {leaveFixture} from './leave-fixture.mjs';
+import {applicationTypes} from '../leave-categories.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -156,9 +157,26 @@ async function main(role,width) {
       const text=await report.innerText();
       assert.doesNotMatch(text,/小晴|C-0001/);
       assert.match(text,/已休 5 天／本期共 10 天/); assert.match(text,/剩 12 天/);
-      await page.getByText('其他可申請假別',{exact:true}).click();
-      await report.locator('.lv-options').getByText('產假',{exact:true}).waitFor();
-      assert.doesNotMatch(await report.locator('.lv-options').innerText(),/剩|\d/);
+      const options = report.locator('.lv-options');
+      const toggle = options.locator(':scope > summary');
+      const items = options.locator('.lv-guide');
+      assert.equal(await items.first().isVisible(), false);
+      await toggle.click();
+      assert.equal(await items.count(), 17);
+      assert.deepEqual(await items.locator('summary').allTextContents(), applicationTypes);
+      for (const item of await items.all()) {
+        await item.locator('summary').click();
+        assert.equal(await options.locator('.lv-guide[open]').count(), 1);
+        assert.deepEqual(await item.locator('dt').allTextContents(), ['適用情況','天數或時數','給薪方式','所需文件']);
+        for (const field of await item.locator('dd').all()) {
+          assert.ok(await field.isVisible() && (await field.innerText()).trim());
+        }
+        await layout();
+      }
+      await items.last().locator('summary').press('Enter');
+      assert.equal(await options.locator('.lv-guide[open]').count(), 0);
+      await toggle.click();
+      assert.equal(await items.first().isVisible(), false);
       if (screenshots && width===390) await report.screenshot({path:join(tmpdir(),'leave-employee-fixture.png')});
       await page.locator('.lv-disclosure summary').filter({hasText:'登錄明細'}).click();
       assert.match(await report.innerText(),/C-0001/); await layout();

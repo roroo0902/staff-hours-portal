@@ -1,4 +1,4 @@
-import { durationLabel, leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=statutory-leave-1';
+import { durationLabel, leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-guide-1';
 import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });

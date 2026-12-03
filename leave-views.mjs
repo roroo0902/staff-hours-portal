@@ -1,3 +1,4 @@
+import { leaveGuide } from './leave-guide.mjs';
 import { applicationTypes, ambiguousLabels, monthlyCategories, eightHourDays } from './leave-categories.mjs?v=statutory-leave-1';
 const dayFormat = new Intl.NumberFormat('zh-TW', {maximumFractionDigits: 5});
 
@@ -294,13 +295,26 @@ export function personalLeaveView(row, status, historyStatus) {
   monthly.onclick=()=>showMonthly(true); cases.onclick=()=>showMonthly(false);
   tabs.append(monthly,cases); view.append(tabs,content); showMonthly(history.length>0);
   const options = el('details', null, 'lv-options lv-disclosure');
-  const applied = new Set(row.leaveRegister?.records.map(item => item.category));
-  const list = el('ul');
-  for (const name of applicationTypes.filter(name => !applied.has(name))) list.append(el('li', name));
-  if (list.children.length) {
-    options.append(el('summary', '其他可申請假別'), list);
-    view.append(options);
+  options.append(el('summary', '其他可申請假別'), el('p', '以下為法定通則。部分工時依適用規定及約定工時計算；如有更優的勞動條件，依較優條件辦理。', 'lv-sub'));
+  for (const name of applicationTypes) {
+    const guide = leaveGuide[name];
+    const detail = el('details', null, 'lv-guide');
+    detail.name = 'leave-guide';
+    const facts = el('dl');
+    for (const [label, value] of [
+      ['適用情況', guide.situation], ['天數或時數', guide.duration],
+      ['給薪方式', guide.pay], ['所需文件', guide.documents],
+    ]) {
+      facts.append(el('dt', label), el('dd', value));
+    }
+    const link = el('a', '勞動部法規依據');
+    link.href = guide.source;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    detail.append(el('summary', name), facts, link);
+    options.append(detail);
   }
+  view.append(options);
   return view;
 }
 

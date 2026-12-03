@@ -290,8 +290,12 @@
 .lv-state { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: .8rem; background: #f4ecd6; color: #674d21; }
 .lv-item .lv-item { margin-top: 8px; padding: 2px 0; border-top: 1px solid #dce4da; }
 .lv-options { padding: 7px 14px; }
-.lv-options ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); margin: 4px 0 8px; padding: 0; list-style: none; gap: 7px 10px; }
-.lv-options li { padding-left: 7px; border-left: 2px solid #b3c9b6; }
+.lv-guide { border-top: 1px solid #d5e1d6; }
+.lv-options summary { min-height: 44px; padding-block: 10px; }
+.lv-guide dl { margin: 0; }
+.lv-guide dt { font-weight: 700; }
+.lv-guide dd { margin: 2px 0 12px; line-height: 1.6; }
+.lv-guide a { display: inline-block; margin-bottom: 12px; color: #245b49; text-decoration: underline; }
 .lv-entries { margin: 2px 0; padding: 0; list-style: none; }
 .lv-entries li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 5px 0; border-top: 1px solid #e0e7de; font-size: .88rem; }
 .lv-empty { color: #52675d; margin: 6px 0; }

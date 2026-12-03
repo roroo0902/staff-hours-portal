@@ -43,11 +43,6 @@ function clockDuration(seconds) {
   return hours + ' 小時 ' + minutes + ' 分 ' + (seconds % 60) + ' 秒';
 }
 
-function pending(row) {
-  if (row.status === '待核對：缺班表' && row.pendingDays === 0) return false;
-  return row.pendingDays !== 0 || /待|缺|暫|未/.test(row.status);
-}
-
 function hasTimeComponents(row) {
   return known(row?.actual) && known(row?.premium);
 }
@@ -191,11 +186,11 @@ function detailsList(row) {
     ['應上時數', withUnit(row.scheduled, '小時')],
     ['實際打卡', withUnit(row.actual, '小時')],
     ['加班加成', withUnit(row.premium, '小時')],
-    ['打卡＋加成合計', combined ? (pending(row) ? '暫計 ' : '') + combined.detail : '待核'],
+    ['打卡＋加成合計', combined ? (row.hoursUnderReview ? '暫計 ' : '') + combined.detail : '待核'],
     ['打卡與應上差額', Number.isFinite(row.difference)
       ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '待核'],
     ['本週缺口（未扣請假）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
-    ['待核天數', withUnit(row.pendingDays, '天')], ['打卡核對狀態', row.status],
+    ['打卡核對狀態', row.status],
   ];
   for (const [label, value] of values) {
     const pair = node('div');
@@ -334,7 +329,7 @@ function monthlyCard(row, overtime, stage) {
   const header = node('div', null, 'work-stat-heading');
   header.append(node('h3', '本月工時合計'));
   const duration = hasTimeComponents(row) ? overviewDuration(row.totalSeconds, row.totalHours) : null;
-  if (duration && pending(row)) header.append(node('span', '暫計', 'work-state'));
+  if (duration && row.hoursUnderReview) header.append(node('span', '暫計', 'work-state'));
   header.append(overtime);
   const clock = node('div', null, 'work-clock');
   if (duration) {
@@ -364,8 +359,8 @@ function monthlyDetails(row, data) {
   const details = node('details', null, 'work-disclosure month-details');
   const combined = total(row);
   const facts = node('dl', null, 'report-facts');
-  const values = [['打卡＋加成合計', combined ? (pending(row) ? '暫計 ' : '') + combined.detail : '待核'],
-    ['待核天數', withUnit(row.pendingDays, '天')], ['打卡核對狀態', row.status]];
+  const values = [['打卡＋加成合計', combined ? (row.hoursUnderReview ? '暫計 ' : '') + combined.detail : '待核'],
+    ['打卡核對狀態', row.status]];
   for (const [label, value] of values) {
     const item = node('div');
     item.append(node('dt', label), node('dd', value));
@@ -510,7 +505,7 @@ export function renderDashboard(host, data, isActive) {
       const header = table.createTHead();
       const group = header.insertRow();
       const units = header.insertRow();
-      for (const [label, grouped] of [['姓名', false], ['本月累計', true], [week ? '第 ' + week.number + ' 週' : '單週', true], ['月待核', false]]) {
+      for (const [label, grouped] of [['姓名', false], ['本月累計', true], [week ? '第 ' + week.number + ' 週' : '單週', true]]) {
         const th = node('th', label);
         if (grouped) {
           th.colSpan = 2; th.scope = 'colgroup';
@@ -528,15 +523,12 @@ export function renderDashboard(host, data, isActive) {
         for (const [prefix, entry] of [['本月', row], ['本週', weekly]]) {
           const absent = entry ? '待核' : week?.future ? '未到期' : week ? '待核' : '—';
           const sum = hasTimeComponents(entry) ? overviewDuration(entry.totalSeconds, entry.totalHours) : null;
-          const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent, sum && pending(entry) ? '暫計' : '');
+          const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent, sum && entry.hoursUnderReview ? '暫計' : '');
           const gapTime = overviewDuration(entry?.gap?.seconds, entry?.gap?.hours);
           const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', absent, entry?.gap?.estimated ? '暫估' : '');
           if (entry?.gap?.hours > 0) gap.classList.add('has-gap');
           line.append(totalCell, gap);
         }
-        const waiting = node('td', withUnit(row.pendingDays, '天'), row.pendingDays > 0 ? 'has-pending' : '');
-        waiting.dataset.label = '月待核';
-        line.append(waiting);
       }
       wrap.replaceChildren(table);
     }
@@ -614,7 +606,7 @@ export function renderDashboard(host, data, isActive) {
     for (const week of weeks) {
       const entry = row.weeks?.find(item => item.week === week.number);
       const sum = total(entry);
-      const unresolved = entry && (!sum || !entry.gap || pending(entry) || /待|缺|暫|未/.test(entry.status));
+      const unresolved = entry && (!sum || !entry.gap || entry.hoursUnderReview || /待|缺|暫|未/.test(entry.status));
       const state = week.future ? 'future' : !entry ? 'missing' : unresolved ? 'pending' : 'done';
       const control = button('', 'week-node');
       control.dataset.state = state;
@@ -627,7 +619,7 @@ export function renderDashboard(host, data, isActive) {
       if (entry?.gap?.hours > 0) {
         control.append(node('span', (entry.gap.estimated ? '暫估' : '') + '缺 ' + gapMinutes(entry) + ' 分', 'node-gap'));
       } else if (unresolved && sum) {
-        control.append(node('span', entry.pendingDays > 0 ? '待核 ' + entry.pendingDays + ' 天' : '待核對', 'node-gap'));
+        control.append(node('span', '待核對', 'node-gap'));
       }
       on(control, 'click', () => show(week, entry, control));
       route.append(control);

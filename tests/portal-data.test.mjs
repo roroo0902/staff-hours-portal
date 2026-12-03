@@ -86,7 +86,7 @@ test('a single trusted reader report works without access to its private parent'
   const requests=responses(t,[{files:[impostor],nextPageToken:'p2'},{files:[employee]}], employeeRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'employee');
-  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[],leave:null,attendance:null});
+  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,hoursUnderReview:true,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[],leave:null,attendance:null});
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
 });
@@ -358,10 +358,49 @@ test('weekly report shares the monthly Sheets read, sorts weeks and preserves un
   assert.equal(requests.length,4);
   assert.equal(rows[0].difference,-0.5);
   assert.deepEqual(rows[0].weeks, [
-    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,pendingDays:1,status:'待核對',gap:null},
-    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',totalSeconds:null,difference:-0.5,pendingDays:0,status:'已核對',gap:{hours:0.5,seconds:1800,estimated:false}},
+    {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,hoursUnderReview:true,status:'待核對',gap:null},
+    {week:2,start:'2026/01/05',end:'2026/01/11',scheduled:4,actual:3.5,premium:'待核對',totalSeconds:null,difference:-0.5,hoursUnderReview:false,status:'已核對',gap:{hours:0.5,seconds:1800,estimated:false}},
   ]);
 });
+
+for (const role of ['employee', 'admin']) {
+  test(role + ' reports without review-day fields use the verified monthly and weekly statuses', async t => {
+    const subject = role === 'employee' ? employee : administrator;
+    const monthly = role === 'employee'
+      ? employeeRows().filter(row => row[0] !== '待核天數')
+      : adminRows().map((row, i) => i < 4 ? row : row.filter((_, col) => col !== fields.indexOf('待核天數')));
+    const weekly = [weekFields,firstWeek,nextWeek].map(row => row.filter((_, col) => col !== weekFields.indexOf('待核天數')));
+    responses(t,[{files:[subject]}],weeklySheet(monthly,weekly));
+    const {rows:[row]} = await loadReport('test-only',config);
+    assert.equal(row.hoursUnderReview,true);
+    assert.deepEqual(row.weeks.map(week => week.hoursUnderReview),[true,false]);
+    assert.equal(row.weeks[1].gap.estimated,false);
+  });
+}
+
+for (const [count, expected] of [[0,false],[1,true],[null,true],['',true]]) {
+  test('missing schedule with review metadata ' + JSON.stringify(count), async t => {
+    const month = monthlyComponents(1,0,1);
+    month.find(row => row[0] === '核對狀態')[1] = '待核對：缺班表';
+    const index = month.findIndex(row => row[0] === '待核天數');
+    const week = weekComponents(firstWeek,3600,0);
+    week[9] = '待核對：缺班表';
+    const headers = [...weekFields];
+    if (count === null) {
+      month.splice(index,1);
+      week.splice(8,1);
+      headers.splice(8,1);
+    } else {
+      month[index][1] = count;
+      week[8] = count;
+    }
+    responses(t,[{files:[employee]}],weeklySheet(month,[headers,week]));
+    const {rows:[row]} = await loadReport('test-only',config);
+    assert.equal(row.hoursUnderReview,expected);
+    assert.equal(row.weeks[0].hoursUnderReview,expected);
+    assert.equal(row.weeks[0].gap,null);
+  });
+}
 
 test('administrator receives each employee’s weeks under the matching monthly row', async t => {
   const second = '第二測試帳號';
@@ -547,7 +586,7 @@ test('monthly source duration takes precedence over weekly rounding even in a pe
   const monthly = [...monthlyComponents(2,0,2),[preciseHeader,'2:00:01']];
   responses(t,[{files:[employee]}],weeklySheet(monthly,[weekFields,completeFirst,completeSecond]));
   const {rows:[row]} = await loadReport('test-only',config);
-  assert.equal(row.pendingDays,1);
+  assert.equal(row.hoursUnderReview,true);
   assert.equal(row.totalSeconds,7201);
   assert.deepEqual(row.weeks.map(w=>w.totalSeconds),[3600,3600]);
 });

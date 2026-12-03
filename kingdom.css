@@ -488,13 +488,12 @@
 .hours-dashboard .overview-table :is(th, td) { padding: 9px 12px; color: var(--dashboard-ink); border-bottom: 1px solid #e0e5df; vertical-align: middle; }
 .hours-dashboard .overview-table thead th { text-align: center; background: #edf3f2; font-size: .84rem; font-weight: 700; }
 .hours-dashboard .overview-table thead tr + tr th { background: #f5f8f5; color: #435d67; font-weight: 550; }
-.hours-dashboard .overview-table thead th[rowspan], .hours-dashboard .overview-table tbody td:last-child { text-align: center; }
+.hours-dashboard .overview-table thead th[rowspan], .hours-dashboard .leave-table tbody td:last-child { text-align: center; }
 .hours-dashboard .overview-table tbody td { text-align: right; }
 .hours-dashboard .overview-table tbody tr:nth-child(even) { background: #fffdfa; }
 .hours-dashboard .overview-table tbody .name-cell { text-align: left; color: #243d50; }
 .hours-dashboard .overview-table .total-cell { font-size: 1.18rem; font-weight: 700; }
-.hours-dashboard .overview-table .has-gap, .hours-dashboard .overview-table .has-pending { color: #855518; font-weight: 650; }
-.hours-dashboard .overview-table .has-pending { background: #fff5da; }
+.hours-dashboard .overview-table .has-gap { color: #855518; font-weight: 650; }
 .overview-table .cell-state { display: inline-block; padding: 1px 4px; background: #fff0cb; border-radius: 3px; color: #805011; font-size: .76rem; font-weight: 600; }
 .overview-duration { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .overview-duration b { font-weight: 650; }
@@ -546,8 +545,7 @@
   .hours-dashboard .overview-table tbody .name-cell { grid-column: 1 / -1; padding: 3px 10px; background: #edf3f2; border-bottom: 1px solid var(--dashboard-line); }
   .hours-dashboard .overview-table tbody td { display: block; min-width: 0; padding: 8px 12px; text-align: left; }
   .hours-dashboard .overview-table tbody td::before { display: block; color: var(--dashboard-muted); font-size: .78rem; }
-  .hours-dashboard .overview-table tbody td:last-child { grid-column: 1 / -1; text-align: left; }
-  .hours-dashboard .leave-table tbody td:last-child { grid-column: auto; }
+  .hours-dashboard .leave-table tbody td:last-child { text-align: left; }
 }
 @media (max-width: 650px) {
   .kingdom.has-report .portal { width: calc(100% - 16px); margin-top: 8px; }

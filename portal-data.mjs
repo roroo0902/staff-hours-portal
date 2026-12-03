@@ -10,10 +10,10 @@ const columns = {
   actual: '實際打卡 h',
   premium: '加班加成 h',
   difference: '實際－應上 h',
-  pendingDays: '待核天數',
   status: '核對狀態',
 };
-const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '待核天數', '核對狀態'];
+const legacyReviewHeader = '待核天數';
+const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '核對狀態'];
 const leaveHeaders = ['姓名', '特休結算日', '本期特休起日', '本期特休額度（分鐘）', '本期已休（分鐘）', '剩餘特休（分鐘）', '特休到期日'];
 const attendanceHeaders = ['姓名','本月應上班天數','已上班天數','特休認列天數','其他假別認列天數'];
 const preciseTotalHeader = '打卡＋加成合計（時:分:秒）';
@@ -166,7 +166,7 @@ function sourceSeconds(value, totalHours) {
   return Number.isSafeInteger(seconds) && matchesDisplayed(seconds / 3600, totalHours) ? seconds : null;
 }
 
-function scheduleGap(row, exact, pending = awaitingReview(row)) {
+function scheduleGap(row, exact, pending = row.hoursUnderReview) {
   const {scheduled, actual, status} = row;
   if (!isDuration(scheduled) || !isDuration(actual) ||
       /缺班表|未載入完整日期|分頁或輸入資料|週別來源/.test(status)) return null;
@@ -181,8 +181,11 @@ function scheduleGap(row, exact, pending = awaitingReview(row)) {
   return {hours: seconds / 3600, seconds, estimated: pending && seconds > 0};
 }
 
-function awaitingReview(row) {
-  return row.pendingDays !== 0 || /待|缺|暫|未/.test(row.status);
+function hoursUnderReview(status, cells, legacyIndex) {
+  if (legacyIndex < 0) return !['相符', '已核對', '實際高於排班', '實際低於排班'].includes(status);
+  // A missing schedule can coexist with either complete or incomplete punches.
+  const legacyValue = displayMetric(cells[legacyIndex]);
+  return legacyValue !== 0 || (status !== '待核對：缺班表' && /待|缺|暫|未/.test(status));
 }
 
 function coversMonth(weeks, periodStart, periodEnd) {
@@ -208,14 +211,17 @@ function monthlySecondsFromWeeks(row) {
 
 function attachWeeks(rows, table, period, hasPreciseSource) {
   if (!table.some(row => row.some(cell => cell != null && cell !== ''))) return;
-  if (!weekHeaders.every((header, index) => table[0][index] === header)) invalid();
+  const headers = table[0].filter(header => header && header !== legacyReviewHeader);
+  if (headers.length !== weekHeaders.length || !weekHeaders.every((header, index) => headers[index] === header)) invalid();
+  const positions = weekHeaders.map(header => table[0].indexOf(header));
+  const legacyIndex = table[0].indexOf(legacyReviewHeader);
   const byName = new Map(rows.map(row => [row.name, row]));
   const dates = period.split(/\s*～\s*/);
   if (dates.length !== 2) invalid();
   const [periodStart, periodEnd] = dates.map(reportDate);
   for (const cells of table.slice(1)) {
     if (!cells.some(cell => cell != null && cell !== '')) continue;
-    const [name, number, startValue, endValue, scheduled, actual, premium, difference, pendingDays, status] = cells;
+    const [name, number, startValue, endValue, scheduled, actual, premium, difference, status] = positions.map(index => cells[index]);
     const employee = byName.get(name);
     if (!employee || !/^[1-9]\d*$/.test(String(number)) || typeof status !== 'string' || !status.trim()) invalid();
     const start = reportDate(startValue);
@@ -226,7 +232,7 @@ function attachWeeks(rows, table, period, hasPreciseSource) {
     const week = {
       week: Number(number), start, end, scheduled: displayMetric(scheduled), actual: worked,
       premium: extra, totalSeconds: combinedSeconds(worked, extra), difference: displayMetric(difference),
-      pendingDays: displayMetric(pendingDays), status: status.trim(),
+      status: status.trim(), hoursUnderReview: hoursUnderReview(status.trim(), cells, legacyIndex),
     };
     week.gap = scheduleGap(week, true);
     employee.weeks.push(week);
@@ -243,7 +249,7 @@ function attachWeeks(rows, table, period, hasPreciseSource) {
       const scheduled = weeks.reduce((sum, week) => sum + week.scheduled, 0);
       const actual = weeks.reduce((sum, week) => sum + week.actual, 0);
       if (matchesDisplayed(scheduled, employee.scheduled) && matchesDisplayed(actual, employee.actual)) {
-        const pending = awaitingReview(employee) || weeks.some(awaitingReview);
+        const pending = employee.hoursUnderReview || weeks.some(week => week.hoursUnderReview);
         employee.gap = scheduleGap({...employee, scheduled, actual}, true, pending);
       }
     }
@@ -419,6 +425,7 @@ function parseReport(values, role, title) {
       entries.some(row => row.length > 2))) invalid();
   const fieldRows = role === 'admin' ? entries : [entries.map(row => row[1])];
   const preciseIndex = headers.indexOf(preciseTotalHeader);
+  const legacyIndex = headers.indexOf(legacyReviewHeader);
   const rowNames = new Set();
   const rows = fieldRows.map(values => {
     const row = {};
@@ -429,6 +436,7 @@ function parseReport(values, role, title) {
     if (!row.name || !row.type || !row.status || rowNames.has(row.name)) invalid();
     if (role === 'employee' && prefix + row.name !== title) invalid();
     rowNames.add(row.name);
+    row.hoursUnderReview = hoursUnderReview(row.status, values, legacyIndex);
     const total = displayMetric(values[headers.indexOf('含加成 h')]);
     row.totalHours = [row.actual, row.premium, total].every(isDuration) ? total : null;
     row.totalSeconds = sourceSeconds(values[preciseIndex], row.totalHours);

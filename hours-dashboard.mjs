@@ -163,7 +163,7 @@ async function playOvertime(stage) {
     if (reducedMotion) {
       playback.src = game + 'overtime-still.png';
     } else {
-      const response = await fetch(game + 'overtime.gif', { cache: 'force-cache' });
+      const response = await fetch(game + 'overtime.gif?v=3s-1', { cache: 'force-cache' });
       if (!response.ok) throw new Error('Could not load overtime animation');
       const clip = await response.blob();
       if (!stage.isConnected) return;
@@ -174,7 +174,7 @@ async function playOvertime(stage) {
     await playback.decode();
     if (!stage.isConnected) return;
     playback.hidden = false;
-    await new Promise(resolve => setTimeout(resolve, reducedMotion ? 1600 : 7000));
+    await new Promise(resolve => setTimeout(resolve, reducedMotion ? 1600 : 3000));
   } catch (error) {
     console.warn('Overtime animation unavailable', error);
   } finally {

@@ -39,14 +39,29 @@ const period = '2026/11/01 ～ 2026/11/22';
 const leave = (date, minutes, category = '特休', status = '已登錄') => ({date, minutes, category, status});
 const history = entries => [{month:'2026/11', days:{特休:9}, entries}];
 
+test('dated statutory leave credits hours once up to the gap; unresolved other leave and period-only cases do not', () => {
+  const entries = [leave('2026/11/02',480,'公喪假'),leave('2026/11/03',480,'公喪假'),leave('2026/11/04',480,'公喪假'),
+    leave('2026/11/05',30,'其他假期'), {...leave('2026/11/06',60,'其他假期'),confirmedOther:true}];
+  const result = withMonthlyLeave({gap:{hours:998/60, seconds:59880, estimated:false},monthlyHistory:history(entries)},period);
+  assert.equal(result.gap.seconds,0);
+  assert.equal(result.appliedLeaveSeconds,59880);
+  assert.equal(result.leaveSeconds,25*3600);
+  assert.equal(result.leaveIncomplete,true);
+  const register = {annual:{asOf:'2026/11/30'},records:[
+    {kind:'留停',category:'育嬰留職停薪',start:'2026/11/01',end:'2026/11/30'},
+    {kind:'案件',category:'婚假',start:'2026/11/01',end:'2026/11/30'},
+    {kind:'登錄',category:'家庭照顧假',start:'2026/11/05',end:'2026/11/05',minutes:120,status:'僅登錄'}]};
+  assert.equal(withMonthlyLeave({...gapRow,leaveRegister:register},period).appliedLeaveSeconds,7200);
+});
+
 test('monthly gap credits dated annual leave once, through the report cutoff, retaining seconds', () => {
   const entries = [leave('2026/11/01', 60), leave('2026/11/22', 90.5), leave('2026/11/23',480),
     leave('2026/11/21',90,'病假'), leave('2026/10/31',240)];
   const row = {...gapRow, monthlyHistory:history(entries), leaveRegister:{annual:{asOf:'2026/11/30'},
     records:[{kind:'登錄', category:'特休', start:'2026/11/01', minutes:60,status:'僅登錄'}]}};
   const adjusted = withMonthlyLeave(row, period);
-  assert.equal(adjusted.leaveSeconds, 9030);
-  assert.equal(adjusted.gap.seconds, 26970);
+  assert.equal(adjusted.leaveSeconds, 14430);
+  assert.equal(adjusted.gap.seconds, 21570);
   assert.equal(adjusted.gap.estimated, false);
   assert.equal(row.gap.seconds, 36000);
 });

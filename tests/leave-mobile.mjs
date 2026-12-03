@@ -42,6 +42,7 @@ async function main(role,width) {
     for (const cells of history) {
       if (cells[0] === '小晴' && cells[5] === '2026/11/10') cells[5] = '2026/11/11';
     }
+    history.push(['小禾','2026/11','登錄','公喪假','','2026/11/02','480','已登錄']);
     const id = role === 'admin' ? overview : 'anonymous-personal';
     const requested = [];
     await context.route('**/*',async route => {
@@ -78,7 +79,9 @@ async function main(role,width) {
     const gap = page.locator('.month-stat').filter({has:page.getByRole('heading',{name:'本月排班缺口'})});
     assert.equal(await gap.getByLabel('當週特休').count(),0);
     assert.match(await gap.locator('.number-line').innerText(), /^0\s*分鐘/);
-    assert.match(await gap.locator('.formula').innerText(), /已登錄特休 12 小時/);
+    assert.match(await gap.locator('.formula').innerText(), /可抵扣假別 20 小時/);
+    await page.locator('.month-details summary').click();
+    assert.match(await page.locator('.month-details').innerText(), /請假實際抵扣\s*5 小時/);
     assert.ok(await gap.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.locator('.week-node').nth(2).click();
     assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);

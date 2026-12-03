@@ -1,4 +1,4 @@
-import { applicationTypes, ambiguousLabels, monthlyCategories, eightHourDays } from './leave-categories.mjs?v=monthly-leave-1';
+import { applicationTypes, ambiguousLabels, monthlyCategories, eightHourDays } from './leave-categories.mjs?v=statutory-leave-1';
 const dayFormat = new Intl.NumberFormat('zh-TW', {maximumFractionDigits: 5});
 
 function el(tag, text, className) {

@@ -1,5 +1,5 @@
-import { durationLabel, leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=weekly-leave-1';
-import { eightHourDays } from './leave-categories.mjs?v=monthly-leave-1';
+import { durationLabel, leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=statutory-leave-1';
+import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 const known = value => Number.isFinite(value) && value >= 0;
@@ -203,7 +203,9 @@ function detailsList(row) {
     ['打卡＋加成合計', combined ? (pending(row) ? '暫計 ' : '') + combined.detail : '待核'],
     ['打卡與應上差額', Number.isFinite(row.difference)
       ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '待核'],
-    [row.week ? '本週缺口（未扣特休）' : '本月缺口（扣除特休後）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
+    ...(!row.week ? [['請假實際抵扣', row.appliedLeaveSeconds == null ? '待核' :
+      (row.appliedLeaveSeconds > 0 && row.gap?.seconds == null ? '約 ' : '') + durationLabel(row.appliedLeaveSeconds)]] : []),
+    [row.week ? '本週缺口（未扣請假）' : '本月缺口（扣除請假後）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
     ['待核天數', withUnit(row.pendingDays, '天')], ['打卡核對狀態', row.status],
   ];
   for (const [label, value] of values) {
@@ -233,10 +235,10 @@ export function withMonthlyLeave(row, period) {
 
   let leaveSeconds = 0;
   for (const entry of entries ?? []) {
-    if (!['特休', '特別休假', '假別待核'].includes(entry.category)) continue;
     if (entry.date && (entry.date > cutoff || (entry.end || entry.date) < month + '/01')) continue;
-    if (!entry.date || (entry.end && entry.end !== entry.date) || entry.category === '假別待核' ||
-        !['已登錄', '僅登錄', '已核對'].includes(entry.status) || !known(entry.minutes)) {
+    if (!entry.date || (entry.end && entry.end !== entry.date) ||
+        !(isCreditableLeave(entry.category) || entry.confirmedOther) ||
+        !['已登錄', '僅登錄', '已核對', '待核對：假別細分'].includes(entry.status) || !known(entry.minutes)) {
       incomplete = true;
       continue;
     }
@@ -251,7 +253,9 @@ export function withMonthlyLeave(row, period) {
   } else if (gap?.seconds !== 0) {
     gap = null;
   }
-  return { ...row, gap, leaveSeconds: entries ? leaveSeconds : null, leaveIncomplete: incomplete };
+  const appliedLeaveSeconds = row.gap && entries
+    ? Math.min(leaveSeconds, row.gap.seconds ?? Math.round(row.gap.hours * 3600)) : null;
+  return { ...row, gap, leaveSeconds: entries ? leaveSeconds : null, appliedLeaveSeconds, leaveIncomplete: incomplete };
 }
 
 function monthlyCard(row, overtime) {
@@ -264,7 +268,7 @@ function monthlyCard(row, overtime) {
   monthTotal.append(overtime);
   const leave = row.leaveSeconds == null ? '待核對' : durationLabel(row.leaveSeconds) + (row.leaveIncomplete ? '（另有資料待核）' : '');
   const gap = monthStat('本月排班缺口', gapMinutes(row), '分鐘', row.gap?.estimated ? '暫估' : '',
-    '同期應上 ' + withUnit(row.scheduled, '小時') + '　−　實際打卡 ' + withUnit(row.actual, '小時') + '　−　已登錄特休 ' + leave);
+    '同期應上 ' + withUnit(row.scheduled, '小時') + '　−　實際打卡 ' + withUnit(row.actual, '小時') + '　−　可抵扣假別 ' + leave);
   pair.append(monthTotal, gap);
   const details = node('details', null, 'month-details');
   details.append(node('summary', '查看明細'), node('p', '員工類型　' + row.type, 'note'), detailsList(row));
@@ -446,7 +450,7 @@ export function renderDashboard(host, data, isActive) {
     }
     updateTable();
     content.append(head, wrap, node('p', (weeks.length ? '' : '目前沒有每週明細。') +
-      '本月缺口已扣除同期登錄的特休。每週缺口依應上與打卡時數計算。', 'note'));
+      '本月缺口已扣除同期登錄的可抵扣假別。每週缺口依應上與打卡時數計算。', 'note'));
     return content;
   }
 

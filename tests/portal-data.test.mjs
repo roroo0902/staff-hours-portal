@@ -107,9 +107,11 @@ test('registered leave uses only the verified personal file and keeps each case 
 
 test('monthly history preserves fractions, zero and unknown',async t=>{
   const f=leaveFixture();responses(t,[{files:[{...employee,name:f.name}]}],f.month,null,f.register,f.history);
+  f.history.push(['小禾','2026/11','登錄','其他假期','','2026/11/03','240','已登錄（可抵扣）']);
   const r=await loadReport('test-only',config);
   assert.equal(r.historyStatus,'ready');
   const [nov,apr]=r.rows[0].monthlyHistory;
+  assert.ok(nov.entries.some(e=>e.category==='其他假期' && e.confirmedOther && e.minutes===240));
   assert.deepEqual([nov.days.特休,nov.days.病假,apr.days.病假,apr.entries[0].minutes],[1.5,0,null,240]);
 });
 for(const problem of ['foreign','duplicate','revoked']) test('monthly history rejects '+problem,async t=>{

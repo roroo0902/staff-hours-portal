@@ -1,4 +1,4 @@
-import { reportCategories, monthlyCategories } from './leave-categories.mjs?v=monthly-leave-1';
+import { reportCategories, monthlyCategories } from './leave-categories.mjs?v=statutory-leave-1';
 
 const prefix = '診所月累計工時查詢・';
 const overview = prefix + '全員總覽';
@@ -289,6 +289,7 @@ function registerNumber(value, { signed = false } = {}) {
 
 function registerStatus(value) {
   if (typeof value !== 'string') invalid();
+  if (value === '待核對：假別細分') return value;
   if (/^待核對[：:].{1,100}$/u.test(value)) return '待核對';
   if (['已核對', '僅登錄', '待核對', '待核對月結', '待填約定工時', '未滿半年',
     '進行中', '留停中', '期間已屆', '已復職'].includes(value)) return value;
@@ -359,11 +360,13 @@ export function attachMonthlyHistory(report, values) {
       if (!monthlyCategories.includes(category) || Object.hasOwn(record.days,category) || when || minutes || status) invalid();
       record.days[category]=registerNumber(days);
     } else if (kind==='登錄') {
+      const confirmedOther = category === '其他假期' && status === '已登錄（可抵扣）';
       if ((!monthlyCategories.includes(category) && category!=='假別待核') || days ||
-          !['已登錄','待核對'].includes(status) || !when || reportDate(when).slice(0,7)!==month) invalid();
+          (!confirmedOther && !['已登錄','待核對'].includes(status)) || !when || reportDate(when).slice(0,7)!==month) invalid();
       const mins=registerNumber(minutes);
       if ((mins===null && status!=='待核對') || mins>1440) invalid();
-      record.entries.push({category,date:when,minutes:mins,status});
+      record.entries.push({category,date:when,minutes:mins,status:confirmedOther ? '已登錄' : status,
+        confirmedOther});
     } else invalid();
   }
   for (const months of grouped.values()) for (const r of months.values()) {

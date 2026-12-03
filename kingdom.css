@@ -494,7 +494,6 @@
 .hours-dashboard .overview-table tbody .name-cell { text-align: left; color: #243d50; }
 .hours-dashboard .overview-table .total-cell { font-size: 1.18rem; font-weight: 700; }
 .hours-dashboard .overview-table .has-gap { color: #855518; font-weight: 650; }
-.overview-table .cell-state { display: inline-block; padding: 1px 4px; background: #fff0cb; border-radius: 3px; color: #805011; font-size: .76rem; font-weight: 600; }
 .overview-duration { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .overview-duration b { font-weight: 650; }
 .overview-duration small { color: #536a72; font-size: .76rem; font-weight: 500; }
@@ -670,7 +669,7 @@ button.mh-row[aria-pressed="true"]{background:#e6f2eb;box-shadow:inset 3px 0 #38
 .work-cover { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; align-items: center; padding-block: 20px 16px; }
 .work-person { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .work-person h2 { font-size: clamp(1.35rem, 3vw, 2rem); letter-spacing: -.04em; line-height: 1.25; overflow-wrap: anywhere; }
-.work-type, .work-state { display: inline-block; border: 1px solid #c1d3ca; padding: 1px 6px; border-radius: 4px; background: #edf5f1; color: #33564b; font-size: .75rem; white-space: nowrap; }
+.work-type { display: inline-block; border: 1px solid #c1d3ca; padding: 1px 6px; border-radius: 4px; background: #edf5f1; color: #33564b; font-size: .75rem; white-space: nowrap; }
 .work-period { display: grid; color: var(--work-muted); text-align: end; }
 .work-period strong { font-size: .94rem; }
 .work-period span, .work-disclosure .cutoff { font-size: .78rem; color: var(--work-muted); }
@@ -716,7 +715,6 @@ button.mh-row[aria-pressed="true"]{background:#e6f2eb;box-shadow:inset 3px 0 #38
 .work-total, .work-gap { min-width: 0; padding: 16px 22px; border: 1px solid #cbdacf; border-radius: 13px; }
 .work-total { position: relative; color: #fff; background: #263f50; border-color: #263f50; }
 .work-stat-heading { display: flex; gap: 8px; align-items: center; }
-.work-state { color: #ffdd8c; border-color: #8e8054; background: #3f4f52; }
 .work-total .overtime-button { margin-left: auto; min-height: 32px; padding: 4px 10px; gap: 5px; border: 1px solid #e5b854; border-radius: 7px; background: #f9cd63; color: #263747; box-shadow: none; font-size: .85rem; }
 .work-total .overtime-button img { width: 9px; }
 .work-clock, .work-gap-value { margin: 7px 0; }

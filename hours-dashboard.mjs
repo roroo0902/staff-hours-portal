@@ -28,13 +28,13 @@ function button(label, className) {
 }
 
 function amount(value) {
-  if (!Number.isFinite(value)) return '待核';
+  if (!Number.isFinite(value)) return '—';
   if (value > 0 && value < 0.005) return '少於 0.01';
   return numeric.format(value);
 }
 
 function withUnit(value, unit) {
-  return Number.isFinite(value) ? amount(value) + ' ' + unit : '待核';
+  return Number.isFinite(value) ? amount(value) + ' ' + unit : '—';
 }
 
 function clockDuration(seconds) {
@@ -75,14 +75,13 @@ function durationClock(hours, minutes) {
   return clock;
 }
 
-function durationCell(duration, label, className, noValue, state) {
+function durationCell(duration, label, className, noValue) {
   const cell = node('td', null, className);
   cell.dataset.label = label;
   if (!duration) {
     cell.textContent = noValue;
     return cell;
   }
-  if (state) cell.append(node('small', state, 'cell-state'), ' ');
   if (duration.approximate) cell.append('約 ');
   cell.append(durationClock(duration.hours, duration.minutes));
   if (!duration.hours && !duration.minutes) cell.classList.add('zero-duration');
@@ -92,7 +91,7 @@ function durationCell(duration, label, className, noValue, state) {
 function gapMinutes(row) {
   if (!row?.gap) return null;
   const { hours, seconds } = row.gap;
-  if (Number.isSafeInteger(seconds)) return amount(seconds / 60);
+  if (Number.isSafeInteger(seconds)) return (row.gap.estimated ? '約 ' : '') + amount(seconds / 60);
   return '約 ' + amount(hours * 60);
 }
 
@@ -179,25 +178,27 @@ async function playOvertime(stage) {
   }
 }
 
-function detailsList(row) {
+function reportFacts(row, values) {
   const details = node('dl', null, 'report-facts');
-  const combined = total(row);
-  const values = [
-    ['應上時數', withUnit(row.scheduled, '小時')],
-    ['實際打卡', withUnit(row.actual, '小時')],
-    ['加班加成', withUnit(row.premium, '小時')],
-    ['打卡＋加成合計', combined ? (row.hoursUnderReview ? '暫計 ' : '') + combined.detail : '待核'],
-    ['打卡與應上差額', Number.isFinite(row.difference)
-      ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '待核'],
-    ['本週缺口（未扣請假）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
-    ['打卡核對狀態', row.status],
-  ];
+  if (!row.hoursUnderReview) values.push(['打卡核對狀態', row.status.replace(/^待核對[：:]/, '')]);
   for (const [label, value] of values) {
     const pair = node('div');
     pair.append(node('dt', label), node('dd', value));
     details.append(pair);
   }
   return details;
+}
+
+function detailsList(row) {
+  return reportFacts(row, [
+    ['應上時數', withUnit(row.scheduled, '小時')],
+    ['實際打卡', withUnit(row.actual, '小時')],
+    ['加班加成', withUnit(row.premium, '小時')],
+    ['打卡＋加成合計', total(row)?.detail ?? '—'],
+    ['打卡與應上差額', Number.isFinite(row.difference)
+      ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '—'],
+    ['本週缺口（未扣請假）', row.gap ? gapMinutes(row) + ' 分鐘' : '—'],
+  ]);
 }
 
 export function withMonthlyLeave(row, period) {
@@ -264,7 +265,7 @@ function attendanceCard(attendance) {
   summary.append(node('h3', '本月出勤達成率'));
   card.append(summary);
   if (!data) {
-    summary.append(node('p', '出勤天數待核對', 'attendance-empty'));
+    summary.append(node('p', '—', 'attendance-empty'));
     return card;
   }
   const chart = node('div', null, 'attendance-chart');
@@ -329,43 +330,36 @@ function monthlyCard(row, overtime, stage) {
   const header = node('div', null, 'work-stat-heading');
   header.append(node('h3', '本月工時合計'));
   const duration = hasTimeComponents(row) ? overviewDuration(row.totalSeconds, row.totalHours) : null;
-  if (duration && row.hoursUnderReview) header.append(node('span', '暫計', 'work-state'));
   header.append(overtime);
   const clock = node('div', null, 'work-clock');
   if (duration) {
     if (duration.approximate) clock.append('約 ');
     clock.append(durationClock(duration.hours, duration.minutes));
-  } else clock.textContent = '待核';
+  } else clock.textContent = '—';
   const parts = node('dl', null, 'work-components');
   for (const [label, hours] of [['實際打卡', row.actual], ['加班加成', row.premium]]) {
     const value = overviewDuration(null, hours);
     const item = node('div');
-    item.append(node('dt', label), node('dd', value ? '約 ' + value.hours + ' 小時 ' + value.minutes + ' 分' : '待核'));
+    item.append(node('dt', label), node('dd', value ? '約 ' + value.hours + ' 小時 ' + value.minutes + ' 分' : '—'));
     parts.append(item);
   }
   monthTotal.append(header, clock, parts, stage);
   const gap = node('section', null, 'work-gap');
   const gapValue = node('p', null, 'work-gap-value');
-  gapValue.append(node('b', gapMinutes(row) ?? '待核'));
+  gapValue.append(node('b', gapMinutes(row) ?? '—'));
   if (row.gap) gapValue.append(' 分鐘');
-  gap.append(node('h3', '本月排班缺口'), gapValue,
-    node('p', !row.gap ? '工時或假別待核對' : row.gap.estimated ? '已扣除可確認假別，缺口暫估' :
-      row.leaveIncomplete ? '另有假別待核對' : row.leaveSeconds === null ? '無排班缺口' : '已扣除請假', 'work-gap-note'));
+  gap.append(node('h3', '本月排班缺口'), gapValue);
+  if (row.gap) {
+    const note = row.leaveIncomplete ? '已扣除可確認假別' : row.leaveSeconds === null ? '無排班缺口' : '已扣除請假';
+    gap.append(node('p', note, 'work-gap-note'));
+  }
   pair.append(monthTotal, gap);
   return pair;
 }
 
 function monthlyDetails(row, data) {
   const details = node('details', null, 'work-disclosure month-details');
-  const combined = total(row);
-  const facts = node('dl', null, 'report-facts');
-  const values = [['打卡＋加成合計', combined ? (row.hoursUnderReview ? '暫計 ' : '') + combined.detail : '待核'],
-    ['打卡核對狀態', row.status]];
-  for (const [label, value] of values) {
-    const item = node('div');
-    item.append(node('dt', label), node('dd', value));
-    facts.append(item);
-  }
+  const facts = reportFacts(row, [['打卡＋加成合計', total(row)?.detail ?? '—']]);
   const heading = node('summary', '工時計算明細');
   const hint = node('small', null, 'work-detail-hint');
   hint.setAttribute('aria-hidden', 'true');
@@ -521,11 +515,12 @@ export function renderDashboard(host, data, isActive) {
         line.append(staffCell(row));
         const weekly = row.weeks?.find(item => item.week === selected);
         for (const [prefix, entry] of [['本月', row], ['本週', weekly]]) {
-          const absent = entry ? '待核' : week?.future ? '未到期' : week ? '待核' : '—';
+          const absent = !entry && week?.future ? '未到期' : '—';
           const sum = hasTimeComponents(entry) ? overviewDuration(entry.totalSeconds, entry.totalHours) : null;
-          const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent, sum && entry.hoursUnderReview ? '暫計' : '');
+          const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent);
           const gapTime = overviewDuration(entry?.gap?.seconds, entry?.gap?.hours);
-          const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', absent, entry?.gap?.estimated ? '暫估' : '');
+          if (gapTime && entry.gap.estimated) gapTime.approximate = true;
+          const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', absent);
           if (entry?.gap?.hours > 0) gap.classList.add('has-gap');
           line.append(totalCell, gap);
         }
@@ -601,7 +596,7 @@ export function renderDashboard(host, data, isActive) {
       if (!expand) return;
       detail.append(node('h4', '第 ' + week.number + ' 週　' + shortDate(week.start) + '–' + shortDate(week.end)));
       if (entry) detail.append(detailsList(entry));
-      else detail.append(node('p', week.future ? '這一週尚未到期。' : '當週資料尚待核對。'));
+      else detail.append(node('p', week.future ? '這一週尚未到期。' : '—'));
     }
     for (const week of weeks) {
       const entry = row.weeks?.find(item => item.week === week.number);
@@ -615,11 +610,9 @@ export function renderDashboard(host, data, isActive) {
       const sprite = week.future ? (week === weeks.at(-1) ? 'castle' : 'future') : 'pending';
       icon.append(image(state === 'done' ? './assets/star.png' : game + sprite + '.png'));
       control.append(icon, node('span', '第 ' + week.number + ' 週', 'node-label'),
-        node('strong', week.future ? '未到期' : sum?.value ?? '待核', 'node-total'));
+        node('strong', week.future ? '未到期' : sum?.value ?? '—', 'node-total'));
       if (entry?.gap?.hours > 0) {
-        control.append(node('span', (entry.gap.estimated ? '暫估' : '') + '缺 ' + gapMinutes(entry) + ' 分', 'node-gap'));
-      } else if (unresolved && sum) {
-        control.append(node('span', '待核對', 'node-gap'));
+        control.append(node('span', '缺 ' + gapMinutes(entry) + ' 分', 'node-gap'));
       }
       on(control, 'click', () => show(week, entry, control));
       route.append(control);

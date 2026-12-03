@@ -68,7 +68,7 @@ async function main(role,width) {
       }
       if (url.origin!=='https://sheets.googleapis.com' || !url.pathname.startsWith('/v4/spreadsheets/'+id+'/values/')) return route.abort();
       const range=decodeURIComponent(url.pathname.split('/').at(-1));
-      const values = {"'工時核對'!A1:AC":month,"'假別明細'!A1:L":register,"'每月紀錄'!A1:H":history}[range];
+      const values = {"'工時核對'!A1:AH":month,"'假別明細'!A1:L":register,"'每月紀錄'!A1:H":history}[range];
       if (!values) return route.abort();
       requested.push(range);
       return route.fulfill({headers,json:{values}});
@@ -77,12 +77,13 @@ async function main(role,width) {
     await page.goto(origin);
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
     if (role === 'admin') await page.getByRole('button',{name:'查看小禾的個人工時'}).click();
-    const gap = page.locator('.month-stat').filter({has:page.getByRole('heading',{name:'本月排班缺口'})});
+    const gap = page.locator('.work-gap');
     assert.equal(await gap.getByLabel('當週特休').count(),0);
-    assert.match(await gap.locator('.number-line').innerText(), /^0\s*分鐘/);
-    assert.match(await gap.locator('.formula').innerText(), /可抵扣假別 20 小時/);
+    assert.match(await gap.locator('.work-gap-value').innerText(), /^0\s*分鐘/);
+    assert.match(await gap.locator('.work-gap-note').innerText(), /已扣除請假/);
     await page.locator('.month-details summary').click();
-    assert.match(await page.locator('.month-details').innerText(), /請假實際抵扣\s*5 小時/);
+    assert.match(await page.locator('.month-details').innerText(), /打卡＋加成合計/);
+    assert.doesNotMatch(await page.locator('.month-details').innerText(), /應上時數|請假實際抵扣|打卡與應上差額/);
     assert.ok(await gap.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.locator('.week-node').nth(2).click();
     assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);
@@ -99,7 +100,7 @@ async function main(role,width) {
     }));
     assert.equal(refresh.color, 'rgb(255, 255, 255)');
     if (width <= 650) assert.ok(refresh.height >= 44);
-    assert.deepEqual(requested,["'工時核對'!A1:AC","'假別明細'!A1:L","'每月紀錄'!A1:H"]);
+    assert.deepEqual(requested,["'工時核對'!A1:AH","'假別明細'!A1:L","'每月紀錄'!A1:H"]);
     const layout = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth === innerWidth &&
       [...document.querySelectorAll('.lv-body,.lv-item,.lv-person,.lv-options,.mh-history,.mh-metrics,.mh-summary,.mh-detail')].every(n => n.scrollWidth<=n.clientWidth+1)));
     const comparison = report.locator('.mh-compare');
@@ -185,6 +186,7 @@ async function main(role,width) {
       await checkComparison('尚無月結資料', ['未填', '無紀錄', '—']);
       await page.getByRole('button',{name:'我的工時'}).click();
       await page.getByRole('heading',{name:'小禾的工時地圖'}).waitFor();
+      await report.locator('.personal-leave summary').click();
       assert.match(await report.locator('.leave-balances').innerText(),/5 天/);
       await page.getByRole('button',{name:'查看每月假別'}).click();
       await report.getByText('與月結相符',{exact:true}).waitFor();

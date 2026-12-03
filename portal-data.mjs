@@ -15,6 +15,7 @@ const columns = {
 };
 const weekHeaders = ['員工', '週次', '起日', '迄日', '應上班 h', '實際打卡 h', '加班加成 h', '差額 h', '待核天數', '核對狀態'];
 const leaveHeaders = ['姓名', '特休結算日', '本期特休起日', '本期特休額度（分鐘）', '本期已休（分鐘）', '剩餘特休（分鐘）', '特休到期日'];
+const attendanceHeaders = ['姓名','本月應上班天數','已上班天數','特休認列天數','其他假別認列天數'];
 const preciseTotalHeader = '打卡＋加成合計（時:分:秒）';
 const registerHeaders = ['姓名', '資料種類', '假別', '案件編號', '開始日期', '結束日期', '已休天數', '本期或本次額度', '剩餘天數', '已登錄分鐘', '狀態', '資料截至日'];
 
@@ -279,6 +280,26 @@ function attachLeave(rows, table) {
   }
 }
 
+function attachAttendance(rows, table) {
+  if (!table.some(cells => cells.some(value => value != null && value !== ''))) return;
+  if (!attendanceHeaders.every((label, i) => table[0]?.[i] === label)) return;
+  const people = new Map(rows.map(row => [row.name, row]));
+  const seen = new Set();
+  for (const [name, ...cells] of table.slice(1)) {
+    if (name == null || name === '') {
+      if (cells.some(value => value != null && value !== '')) invalid();
+      continue;
+    }
+    const person = people.get(name);
+    if (!person || seen.has(name)) invalid();
+    seen.add(name);
+    if (cells.length !== 4 || cells.some(value => !/^\d+(?:\.\d+)?$/.test(String(value)))) continue;
+    const [target,worked,annual,other] = cells.map(Number);
+    if (target > 31 || !Number.isInteger(worked) || worked + annual + other > 31 + 1e-8) continue;
+    person.attendance = {target,worked,annual,other};
+  }
+}
+
 function registerNumber(value, { signed = false } = {}) {
   if (value == null || value === '') return null;
   if (!/^-?\d+(?:\.\d+)?$/.test(String(value))) invalid();
@@ -381,6 +402,7 @@ function parseReport(values, role, title) {
   if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
   const weekTable = values.map(row => row.slice(11, 21));
   const leaveTable = values.map(row => row.slice(22, 29));
+  const attendanceTable = values.map(row => row.slice(29, 34));
   // Sheets pads the monthly columns with empty strings when the weekly table is wider or taller.
   values = values.map(row => {
     const monthly = row.slice(0, 11);
@@ -413,12 +435,14 @@ function parseReport(values, role, title) {
     row.gap = scheduleGap(row, false);
     row.weeks = [];
     row.leave = null;
+    row.attendance = null;
     return row;
   });
   if (!rows.length) invalid();
   const period = String(values[1][1]);
   attachWeeks(rows, weekTable, period, preciseIndex !== -1);
   attachLeave(rows, leaveTable);
+  attachAttendance(rows, attendanceTable);
   return {role, period, asOf: String(values[2][1]), rows};
 }
 
@@ -429,7 +453,7 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   const reader = config?.adminReaderFingerprint?.toLowerCase();
   if (![issuer, admin].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) throw new HoursReportError('config');
   const {role, file} = await findReport(accessToken, issuer, admin, reader, signal);
-  const range = encodeURIComponent("'工時核對'!A1:AC");
+  const range = encodeURIComponent("'工時核對'!A1:AH");
   const url = new URL('https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + range);
   url.searchParams.set('valueRenderOption', 'FORMATTED_VALUE');
   const result = await readGoogle(url, accessToken, signal);

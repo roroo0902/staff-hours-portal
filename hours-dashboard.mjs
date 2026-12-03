@@ -1,7 +1,8 @@
-import { durationLabel, leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-guide-1';
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-guide-1';
 import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
+const numericPercent = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 1 });
 const known = value => Number.isFinite(value) && value >= 0;
 const dayMs = 86_400_000;
 const game = './assets/game/';
@@ -183,16 +184,6 @@ async function playOvertime(stage) {
   }
 }
 
-function monthStat(label, value, unit, badge, formula) {
-  const stat = node('div', null, 'month-stat');
-  const line = node('div', null, 'number-line');
-  line.append(node('strong', value ?? '待核'));
-  if (value != null) line.append(node('small', unit));
-  if (badge) line.append(node('span', badge, 'state-tag'));
-  stat.append(node('h3', label), line, node('p', formula, 'formula'));
-  return stat;
-}
-
 function detailsList(row) {
   const details = node('dl', null, 'report-facts');
   const combined = total(row);
@@ -203,9 +194,7 @@ function detailsList(row) {
     ['打卡＋加成合計', combined ? (pending(row) ? '暫計 ' : '') + combined.detail : '待核'],
     ['打卡與應上差額', Number.isFinite(row.difference)
       ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '待核'],
-    ...(!row.week ? [['請假實際抵扣', row.appliedLeaveSeconds == null ? '待核' :
-      (row.appliedLeaveSeconds > 0 && row.gap?.seconds == null ? '約 ' : '') + durationLabel(row.appliedLeaveSeconds)]] : []),
-    [row.week ? '本週缺口（未扣請假）' : '本月缺口（扣除請假後）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
+    ['本週缺口（未扣請假）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
     ['待核天數', withUnit(row.pendingDays, '天')], ['打卡核對狀態', row.status],
   ];
   for (const [label, value] of values) {
@@ -258,22 +247,136 @@ export function withMonthlyLeave(row, period) {
   return { ...row, gap, leaveSeconds: entries ? leaveSeconds : null, appliedLeaveSeconds, leaveIncomplete: incomplete };
 }
 
-function monthlyCard(row, overtime) {
-  const card = node('section', null, 'month-card');
-  const pair = node('div', null, 'month-pair');
-  const sum = total(row);
-  const monthTotal = monthStat('本月合計', sum?.value, '小時', sum && pending(row) ? '暫計' : '',
-    '實際打卡 ' + withUnit(row.actual, '小時') + ' ＋ 加班加成 ' + withUnit(row.premium, '小時'));
-  monthTotal.classList.add('month-total');
-  monthTotal.append(overtime);
-  const leave = row.leaveSeconds == null ? '待核對' : durationLabel(row.leaveSeconds) + (row.leaveIncomplete ? '（另有資料待核）' : '');
-  const gap = monthStat('本月排班缺口', gapMinutes(row), '分鐘', row.gap?.estimated ? '暫估' : '',
-    '同期應上 ' + withUnit(row.scheduled, '小時') + '　−　實際打卡 ' + withUnit(row.actual, '小時') + '　−　可抵扣假別 ' + leave);
-  pair.append(monthTotal, gap);
-  const details = node('details', null, 'month-details');
-  details.append(node('summary', '查看明細'), node('p', '員工類型　' + row.type, 'note'), detailsList(row));
-  card.append(pair, details);
+const attendanceCategories = [
+  ['worked', '已上班', '#267a66'], ['annual', '特休', '#377bb1'], ['other', '其他假別', '#9270ac'],
+];
+
+export function attendanceSummary(attendance) {
+  if (!attendance || ![attendance.target, ...attendanceCategories.map(([key]) => attendance[key])].every(known)) return null;
+  const { target, worked, annual, other } = attendance;
+  const recognized = worked + annual + other;
+  const delta = Math.round((recognized - target) * 1e8) / 1e8;
+  const percentage = target > 0 ? recognized / target * 100 : null;
+  const slices = attendanceCategories.map(([key, label, color]) => ({label, color, days:attendance[key]}));
+  if (delta < 0) slices.push({label:'距應上天數', color:'#dce3e0', days:-delta});
+  return {target, recognized, delta, percentage, slices};
+}
+
+function attendanceCard(attendance) {
+  const data = attendanceSummary(attendance);
+  const card = node('section', null, 'attendance-card');
+  const summary = node('div', null, 'attendance-summary');
+  summary.append(node('h3', '本月出勤達成率'));
+  card.append(summary);
+  if (!data) {
+    summary.append(node('p', '出勤天數待核對', 'attendance-empty'));
+    return card;
+  }
+  const chart = node('div', null, 'attendance-chart');
+  const ring = node('div', null, 'attendance-ring');
+  const center = node('div', null, 'attendance-center');
+  if (data.percentage !== null) {
+    const segments = [];
+    const activeSlices = data.slices.filter(slice => slice.days > 0);
+    let position = 0;
+    for (const slice of activeSlices) {
+      const start = position;
+      position += slice.days / Math.max(data.target, data.recognized) * 100;
+      segments.push(slice.color + ' ' + start + '% ' + position + '%');
+    }
+    ring.style.background = activeSlices.length === 1
+      ? activeSlices[0].color : 'conic-gradient(' + segments.join(', ') + ')';
+    const value = node('b', numericPercent.format(data.percentage), 'attendance-value');
+    value.append(node('small', '%'));
+    center.append(value, node('span', '達成率'));
+  } else {
+    center.append(node('b', '—', 'attendance-value'), node('span', '無應上天數'));
+  }
+  ring.append(center);
+  const comparison = node('div', null, 'attendance-comparison');
+  const excess = data.delta > 0;
+  if (data.delta !== 0) {
+    comparison.append(node('p', excess ? '超出應上天數' : '距應上天數'));
+    const delta = node('strong', (excess ? '+' : '') + amount(Math.abs(data.delta)), 'attendance-delta');
+    if (excess) delta.classList.add('over-target');
+    delta.append(node('small', ' 天'));
+    comparison.append(delta);
+  } else {
+    comparison.append(node('strong', data.target ? '已達標' : '無應上天數', 'attendance-met'));
+  }
+  const baseline = node('dl', null, 'attendance-baseline');
+  for (const [label, days] of [['已認列', data.recognized], ['應上班', data.target]]) {
+    const pair = node('div'), dd = node('dd');
+    dd.append(node('b', amount(days)), ' 天');
+    pair.append(node('dt', label), dd);
+    baseline.append(pair);
+  }
+  comparison.append(baseline);
+  chart.append(ring, comparison);
+  summary.append(chart);
+  const breakdown = node('div', null, 'attendance-breakdown');
+  const legend = node('dl', null, 'attendance-legend');
+  for (const {label, color, days} of data.slices) {
+    const item = node('div'), title = node('dt', label), count = node('dd');
+    item.style.setProperty('--slice', color);
+    count.append(node('b', amount(days)), ' 天');
+    item.append(title, count);
+    legend.append(item);
+  }
+  breakdown.append(node('h4', '認列天數明細'), legend);
+  card.append(breakdown);
   return card;
+}
+
+function monthlyCard(row, overtime, stage) {
+  const pair = node('div', null, 'work-summary');
+  const monthTotal = node('section', null, 'work-total');
+  const header = node('div', null, 'work-stat-heading');
+  header.append(node('h3', '本月工時合計'));
+  const duration = hasTimeComponents(row) ? overviewDuration(row.totalSeconds, row.totalHours) : null;
+  if (duration && pending(row)) header.append(node('span', '暫計', 'work-state'));
+  header.append(overtime);
+  const clock = node('div', null, 'work-clock');
+  if (duration) {
+    if (duration.approximate) clock.append('約 ');
+    clock.append(durationClock(duration.hours, duration.minutes));
+  } else clock.textContent = '待核';
+  const parts = node('dl', null, 'work-components');
+  for (const [label, hours] of [['實際打卡', row.actual], ['加班加成', row.premium]]) {
+    const value = overviewDuration(null, hours);
+    const item = node('div');
+    item.append(node('dt', label), node('dd', value ? '約 ' + value.hours + ' 小時 ' + value.minutes + ' 分' : '待核'));
+    parts.append(item);
+  }
+  monthTotal.append(header, clock, parts, stage);
+  const gap = node('section', null, 'work-gap');
+  const gapValue = node('p', null, 'work-gap-value');
+  gapValue.append(node('b', gapMinutes(row) ?? '待核'));
+  if (row.gap) gapValue.append(' 分鐘');
+  gap.append(node('h3', '本月排班缺口'), gapValue,
+    node('p', !row.gap ? '工時或假別待核對' : row.gap.estimated ? '已扣除可確認假別，缺口暫估' :
+      row.leaveIncomplete ? '另有假別待核對' : row.leaveSeconds === null ? '無排班缺口' : '已扣除請假', 'work-gap-note'));
+  pair.append(monthTotal, gap);
+  return pair;
+}
+
+function monthlyDetails(row, data) {
+  const details = node('details', null, 'work-disclosure month-details');
+  const combined = total(row);
+  const facts = node('dl', null, 'report-facts');
+  const values = [['打卡＋加成合計', combined ? (pending(row) ? '暫計 ' : '') + combined.detail : '待核'],
+    ['待核天數', withUnit(row.pendingDays, '天')], ['打卡核對狀態', row.status]];
+  for (const [label, value] of values) {
+    const item = node('div');
+    item.append(node('dt', label), node('dd', value));
+    facts.append(item);
+  }
+  const heading = node('summary', '工時計算明細');
+  const hint = node('small', null, 'work-detail-hint');
+  hint.setAttribute('aria-hidden', 'true');
+  heading.append(hint);
+  details.append(heading, facts, node('p', stamp(data), 'cutoff'));
+  return details;
 }
 
 function leaveAmount(minutes) {
@@ -293,9 +396,8 @@ function leaveFact(label, value) {
 }
 
 function personalLeave(leave, on, openHistory) {
-  const card = node('section', null, 'leave-card');
-  const head = node('div', null, 'section-heading');
-  head.append(node('h3', '我的特休'));
+  const card = node('details', null, 'work-disclosure personal-leave');
+  const head = node('summary', '我的特休');
   card.append(head);
   if (!leave) {
     card.append(node('p', '特休資料尚未同步。', 'note'));
@@ -385,6 +487,7 @@ export function renderDashboard(host, data, isActive) {
   }
 
   function overview() {
+    host.classList.remove('personal-hours');
     const nav = switcher([['hours', '工時總覽'], ['leave', '假別總覽']], overviewMode, mode => {
       overviewMode = mode;
       overview();
@@ -455,6 +558,7 @@ export function renderDashboard(host, data, isActive) {
   }
 
   function personal(row, initialWeek) {
+    host.classList.toggle('personal-hours', overviewMode === 'hours');
     page.replaceChildren();
     if (admin) {
       const nav = node('div', null, 'dashboard-nav');
@@ -478,14 +582,16 @@ export function renderDashboard(host, data, isActive) {
       page.append(personalLeaveView(row, data.leaveRegisterStatus, data.historyStatus));
       return;
     }
-    const cover = node('div', null, 'personal-cover');
-    const heading = node('div', null, 'cover-title');
+    const cover = node('div', null, 'work-cover');
+    const heading = node('div', null, 'work-person');
     const month = /^(\d{4})\/(\d{2})\//.exec(data.period);
-    heading.append(node('p', month ? month[1] + ' 年 ' + Number(month[2]) + ' 月' : '月累計', 'cover-period'),
-      node('h2', row.name + '的工時地圖'), node('p', stamp(data), 'cutoff'));
+    heading.append(node('h2', row.name + '的工時地圖'), node('span', row.type, 'work-type'));
+    const date = node('div', null, 'work-period');
+    date.append(node('strong', month ? month[1] + ' 年 ' + Number(month[2]) + ' 月' : '月累計'),
+      node('span', '核對期間 ' + data.period));
     const stage = scene();
-    cover.append(heading, stage);
-    const body = node('div', null, 'dashboard-body');
+    cover.append(heading, date);
+    const body = node('div', null, 'work-body');
     const card = node('section', null, 'week-card');
     const header = node('div', null, 'section-heading');
     header.append(node('h3', '每週里程碑'), node('small', '週合計（小時）'));
@@ -529,7 +635,6 @@ export function renderDashboard(host, data, isActive) {
     }
     if (weeks.length) card.append(route, detail);
     else card.append(node('p','目前沒有每週明細。','note'));
-    const actions = node('div', null, 'game-actions');
     function overtimeButton() {
       const control = button('', 'overtime-button');
       control.setAttribute('aria-label','加班（播放金幣花灑與問號動畫）');
@@ -537,11 +642,13 @@ export function renderDashboard(host, data, isActive) {
       on(control, 'click', () => playOvertime(stage));
       return control;
     }
-    actions.append(overtimeButton()); card.append(actions);
-    body.append(monthlyCard(row, overtimeButton()), personalLeave(row.leave, on, () => {
+    const disclosures = node('div', null, 'work-disclosures');
+    disclosures.append(monthlyDetails(row, data), personalLeave(row.leave, on, () => {
       overviewMode='leave';
       openPerson(row);
-    }), card); page.append(cover, body);
+    }));
+    body.append(attendanceCard(row.attendance), monthlyCard(row, overtimeButton(), stage), disclosures, card);
+    page.append(cover, body);
   }
 
   if (admin) overview();

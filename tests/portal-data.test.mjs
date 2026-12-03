@@ -75,7 +75,7 @@ function responses(t, pages, values, viewerId, register, history) {
       if (register?.status) return Response.json(register.body ?? {},{status:register.status});
       return Response.json({values:register ?? []});
     }
-    assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:AC$/);
+    assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:AH$/);
     assert.ok(values,'read attempted before authorizing a single file');
     return Response.json({values});
   });
@@ -86,9 +86,32 @@ test('a single trusted reader report works without access to its private parent'
   const requests=responses(t,[{files:[impostor],nextPageToken:'p2'},{files:[employee]}], employeeRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'employee');
-  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[],leave:null});
+  assert.deepEqual(report.rows[0],{name:'測試帳號',type:'月薪',scheduled:8,actual:null,premium:0,difference:null,pendingDays:1,status:'待核對',totalHours:null,totalSeconds:null,gap:null,weeks:[],leave:null,attendance:null});
   assert.equal(requests[1].searchParams.get('pageToken'),'p2');
   assert.ok(requests[2].pathname.includes('employee-fixture'));
+});
+
+function withAttendance(month, entries) {
+  const table=[['姓名','本月應上班天數','已上班天數','特休認列天數','其他假別認列天數'],...entries];
+  table.forEach((cells,i)=>{
+    while(month[i].length<29)month[i].push('');
+    month[i].push(...cells);
+  });
+  return month;
+}
+test('day totals preserve fractional leave and can exceed the monthly target',async t=>{
+  const month=withAttendance(employeeRows(),[[data[0],'21','20','1.5','0.5']]);
+  responses(t,[{files:[employee]}],month);
+  const report=await loadReport('test-only',config);
+  assert.deepEqual(report.rows[0].attendance,{target:21,worked:20,annual:1.5,other:0.5});
+});
+test('missing day data is held for review while the verified hours remain available',async t=>{
+  responses(t,[{files:[employee]}],withAttendance(employeeRows(),[[data[0],'待核對']]));
+  assert.equal((await loadReport('test-only',config)).rows[0].attendance,null);
+});
+test('verified day data cannot cross employee identities',async t=>{
+  responses(t,[{files:[employee]}],withAttendance(employeeRows(),[['另一位員工','21','19','1','0']]));
+  await assert.rejects(loadReport('test-only',config),{code:'format'});
 });
 
 test('registered leave uses only the verified personal file and keeps each case and its daily details',async t=>{

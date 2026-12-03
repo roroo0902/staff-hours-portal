@@ -203,8 +203,8 @@ function detailsList(row) {
     ['打卡＋加成合計', combined ? (pending(row) ? '暫計 ' : '') + combined.detail : '待核'],
     ['打卡與應上差額', Number.isFinite(row.difference)
       ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '待核'],
-    ['排班缺口', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
-    ['待核天數', withUnit(row.pendingDays, '天')], ['核對狀態', row.status],
+    [row.week ? '本週缺口（未扣特休）' : '本月缺口（扣除特休後）', row.gap ? (row.gap.estimated ? '暫估 ' : '') + gapMinutes(row) + ' 分鐘' : '待核'],
+    ['待核天數', withUnit(row.pendingDays, '天')], ['打卡核對狀態', row.status],
   ];
   for (const [label, value] of values) {
     const pair = node('div');
@@ -214,47 +214,47 @@ function detailsList(row) {
   return details;
 }
 
-export function weeklyAnnualLeave(row, week) {
-  const days = new Map();
-  if (!week) return { days, note: '尚無週次資料。' };
-  if (week.future) return { days, note: '這一週尚未納入工時核對。' };
-  const month = week.start.slice(0, 7);
-  const history = row.monthlyHistory?.find(record => record.month === month);
+export function withMonthlyLeave(row, period) {
+  const match = /^(\d{4}\/\d{2})\/01\s*～\s*(\d{4}\/\d{2}\/\d{2})$/.exec(period);
+  const month = match?.[1], cutoff = match?.[2];
+  const history = month && row.monthlyHistory?.find(record => record.month === month);
   const register = row.leaveRegister;
   const asOf = register?.annual?.asOf;
   let entries;
-  let note = '';
-  if (history) {
-    entries = history.entries;
-  } else if (asOf?.startsWith(month + '/') && asOf >= week.start) {
-    entries = register.records.filter(entry => entry.kind === '登錄' && entry.start <= asOf).map(entry => ({
-      category: entry.category, date: entry.start, end: entry.end, minutes: entry.minutes, status: entry.status
-    }));
-    if (asOf < week.end) note = '假別資料截至 ' + shortDate(asOf) + '。';
-  } else {
-    return { days, note: '這一週的特休明細尚未提供。' };
+  let incomplete = false;
+  if (month && cutoff.startsWith(month + '/')) {
+    if (history) entries = history.entries;
+    else if (asOf?.startsWith(month + '/')) {
+      incomplete = asOf < cutoff;
+      entries = register.records.filter(entry => entry.kind === '登錄' && (!entry.start || entry.start <= asOf))
+        .map(entry => ({ ...entry, date: entry.start }));
+    }
   }
-  let unresolved = false;
-  for (const entry of entries) {
+
+  let leaveSeconds = 0;
+  for (const entry of entries ?? []) {
     if (!['特休', '特別休假', '假別待核'].includes(entry.category)) continue;
-    const lastDate = entry.end || entry.date;
-    if (entry.date > week.end || (lastDate && lastDate < week.start)) continue;
-    if (!entry.date || (entry.end && entry.end !== entry.date) || entry.category === '假別待核') {
-      unresolved = true;
+    if (entry.date && (entry.date > cutoff || (entry.end || entry.date) < month + '/01')) continue;
+    if (!entry.date || (entry.end && entry.end !== entry.date) || entry.category === '假別待核' ||
+        !['已登錄', '僅登錄', '已核對'].includes(entry.status) || !known(entry.minutes)) {
+      incomplete = true;
       continue;
     }
-    const day = days.get(entry.date) ?? { seconds: 0, pending: false };
-    if (entry.minutes == null || day.seconds == null) day.seconds = null;
-    else day.seconds += Math.round(entry.minutes * 60);
-    if (entry.status === '待核對' || entry.minutes == null) day.pending = true;
-    days.set(entry.date, day);
+    leaveSeconds += Math.round(entry.minutes * 60);
   }
-  if (unresolved) note = [note, '有假別或日期待核對。'].filter(Boolean).join(' ');
-  if (!days.size && !note) note = '本週沒有已登錄的特休。';
-  return { days, note };
+
+  let gap = row.gap;
+  if (gap && entries) {
+    const seconds = gap.seconds == null ? null : Math.max(0, gap.seconds - leaveSeconds);
+    const hours = seconds == null ? Math.max(0, gap.hours - leaveSeconds / 3600) : seconds / 3600;
+    gap = { hours, seconds, estimated: hours > 0 && (gap.estimated || incomplete) };
+  } else if (gap?.seconds !== 0) {
+    gap = null;
+  }
+  return { ...row, gap, leaveSeconds: entries ? leaveSeconds : null, leaveIncomplete: incomplete };
 }
 
-function monthlyCard(row, overtime, weeklyLeave) {
+function monthlyCard(row, overtime) {
   const card = node('section', null, 'month-card');
   const pair = node('div', null, 'month-pair');
   const sum = total(row);
@@ -262,9 +262,9 @@ function monthlyCard(row, overtime, weeklyLeave) {
     '實際打卡 ' + withUnit(row.actual, '小時') + ' ＋ 加班加成 ' + withUnit(row.premium, '小時'));
   monthTotal.classList.add('month-total');
   monthTotal.append(overtime);
+  const leave = row.leaveSeconds == null ? '待核對' : durationLabel(row.leaveSeconds) + (row.leaveIncomplete ? '（另有資料待核）' : '');
   const gap = monthStat('本月排班缺口', gapMinutes(row), '分鐘', row.gap?.estimated ? '暫估' : '',
-    '同期應上 ' + withUnit(row.scheduled, '小時') + '　·　實際打卡 ' + withUnit(row.actual, '小時'));
-  gap.append(weeklyLeave);
+    '同期應上 ' + withUnit(row.scheduled, '小時') + '　−　實際打卡 ' + withUnit(row.actual, '小時') + '　−　已登錄特休 ' + leave);
   pair.append(monthTotal, gap);
   const details = node('details', null, 'month-details');
   details.append(node('summary', '查看明細'), node('p', '員工類型　' + row.type, 'note'), detailsList(row));
@@ -328,6 +328,7 @@ export function renderDashboard(host, data, isActive) {
     throw new Error('REPORT_FORMAT');
   }
   const admin = data.role === 'admin';
+  data = { ...data, rows: data.rows.map(row => withMonthlyLeave(row, data.period)) };
   let overviewMode = 'hours';
   const leaveFilters = {name: '', category: ''};
   const weeks = reportWeeks(data);
@@ -445,7 +446,7 @@ export function renderDashboard(host, data, isActive) {
     }
     updateTable();
     content.append(head, wrap, node('p', (weeks.length ? '' : '目前沒有每週明細。') +
-      '工時四捨五入至整分鐘。排班缺口按同期應上與實際打卡計算，加班加成另計入合計。', 'note'));
+      '本月缺口已扣除同期登錄的特休。每週缺口依應上與打卡時數計算。', 'note'));
     return content;
   }
 
@@ -488,47 +489,11 @@ export function renderDashboard(host, data, isActive) {
     const route = node('div', null, 'week-route');
     const detail = node('div', null, 'week-detail');
     detail.id = 'selected-week-detail'; detail.hidden = true; detail.setAttribute('aria-live','polite');
-    const leavePanel = node('section', null, 'week-leave');
-    const leaveHeader = node('div', null, 'week-leave-header');
-    const weekLabel = node(weeks.length ? 'label' : 'strong', '當週特休');
-    const weekPicker = node('select');
-    weekPicker.id = 'leave-report-week';
-    leaveHeader.append(weekLabel);
-    if (weeks.length) {
-      weekLabel.htmlFor = weekPicker.id;
-      for (const week of weeks) {
-        const option = node('option', '第 ' + week.number + ' 週 · ' + shortDate(week.start) + '–' + shortDate(week.end));
-        option.value = String(week.number);
-        weekPicker.append(option);
-      }
-      leaveHeader.append(weekPicker);
-    }
-    const leaveContent = node('div', null, 'week-leave-content');
-    leaveContent.setAttribute('aria-live', 'polite');
-    leavePanel.append(leaveHeader, leaveContent);
-    function showLeave(week) {
-      if (week) weekPicker.value = String(week.number);
-      const {days, note} = weeklyAnnualLeave(row, week);
-      leaveContent.replaceChildren();
-      if (days.size) {
-        const list = node('ul');
-        for (const [date, day] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
-          const item = node('li');
-          const weekday = '日一二三四五六'[new Date(date.replaceAll('/', '-') + 'T00:00:00Z').getUTCDay()];
-          const duration = day.seconds == null ? '時數待核對' : durationLabel(day.seconds) + (day.pending ? '（待核對）' : '');
-          item.append(node('span', shortDate(date) + '（' + weekday + '）'), node('strong', duration));
-          list.append(item);
-        }
-        leaveContent.append(list);
-      }
-      if (note) leaveContent.append(node('p', note));
-    }
-    showLeave(weeks.find(week => week.number === (initialWeek ?? selected)) ?? weeks[0]);
     let open = null;
     function show(week, entry, control, expand = open !== week.number) {
       for (const item of route.children) item.setAttribute('aria-pressed', String(expand && item === control));
       open = expand ? week.number : null;
-      if (expand) { selected = week.number; showLeave(week); }
+      if (expand) selected = week.number;
       detail.hidden = !expand;
       detail.replaceChildren();
       if (!expand) return;
@@ -560,11 +525,6 @@ export function renderDashboard(host, data, isActive) {
     }
     if (weeks.length) card.append(route, detail);
     else card.append(node('p','目前沒有每週明細。','note'));
-    on(weekPicker, 'change', () => {
-      const week = weeks[weekPicker.selectedIndex];
-      const entry = row.weeks?.find(item => item.week === week.number);
-      show(week, entry, route.children[weekPicker.selectedIndex], true);
-    });
     const actions = node('div', null, 'game-actions');
     function overtimeButton() {
       const control = button('', 'overtime-button');
@@ -574,7 +534,7 @@ export function renderDashboard(host, data, isActive) {
       return control;
     }
     actions.append(overtimeButton()); card.append(actions);
-    body.append(monthlyCard(row, overtimeButton(), leavePanel), personalLeave(row.leave, on, () => {
+    body.append(monthlyCard(row, overtimeButton()), personalLeave(row.leave, on, () => {
       overviewMode='leave';
       openPerson(row);
     }), card); page.append(cover, body);

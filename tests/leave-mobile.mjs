@@ -76,28 +76,17 @@ async function main(role,width) {
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
     if (role === 'admin') await page.getByRole('button',{name:'查看小禾的個人工時'}).click();
     const gap = page.locator('.month-stat').filter({has:page.getByRole('heading',{name:'本月排班缺口'})});
-    const picker = gap.getByLabel('當週特休');
-    const leaveDays = gap.locator('.week-leave-content');
-    const originalGap = await gap.locator('.number-line').innerText();
-    assert.match(originalGap, /300/);
-    assert.equal(await picker.inputValue(), '5');
-    assert.match(await leaveDays.innerText(), /沒有已登錄/);
-    await picker.selectOption('3');
-    assert.equal(await leaveDays.locator('li').count(), 1);
-    assert.match(await leaveDays.innerText(), /11\/10（\S）\s*12 小時/);
-    assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);
-    assert.equal(await gap.locator('.number-line').innerText(), originalGap);
+    assert.equal(await gap.getByLabel('當週特休').count(),0);
+    assert.match(await gap.locator('.number-line').innerText(), /^0\s*分鐘/);
+    assert.match(await gap.locator('.formula').innerText(), /已登錄特休 12 小時/);
     assert.ok(await gap.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-    if (screenshots && width === 390) await page.locator('.month-card').screenshot({path:join(tmpdir(), 'weekly-leave-'+role+'-390.png')});
-    await page.locator('.week-node').nth(5).click();
-    assert.equal(await picker.inputValue(), '6');
-    assert.match(await leaveDays.innerText(), /尚未納入/);
+    await page.locator('.week-node').nth(2).click();
+    assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);
+    assert.match(await page.locator('.week-detail').innerText(), /60 分鐘/);
     if (role === 'admin') {
-      await picker.selectOption('3');
-      await page.getByLabel('查看員工').selectOption('1');
-      assert.match(await leaveDays.innerText(), /11\/11/);
-      assert.doesNotMatch(await leaveDays.innerText(), /11\/10/);
       await page.getByRole('button',{name:'‹ 全員總覽'}).click();
+      const first = page.locator('.overview-table tbody tr').first();
+      assert.match(await first.locator('[data-label="本月排班缺口"]').innerText(), /0\s*小時\s*00\s*分/);
     }
     await page.getByRole('button',{name:role==='admin'?'假別總覽':'我的假別',exact:true}).click();
     const report = page.locator('#report');

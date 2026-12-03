@@ -1,6 +1,6 @@
 import { config } from './portal-config.mjs?v=manager-reader-2';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=weekly-leave-1';
+import { renderDashboard } from './hours-dashboard.mjs?v=monthly-leave-gap-1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=monthly-leave-1';
 
 const notice = document.getElementById('notice');

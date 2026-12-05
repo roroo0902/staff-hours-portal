@@ -43,7 +43,7 @@ function weeklySheet(monthly, weekly) {
     return [...left,...weekly[i]];
   });
 }
-function responses(t, pages, values, viewerId, register, history) {
+function responses(t, pages, values, viewerId, register, history, daily) {
   const requests=[];
   t.mock.method(globalThis,'fetch',async (url,options) => {
     const u = new URL(url);
@@ -74,6 +74,10 @@ function responses(t, pages, values, viewerId, register, history) {
       assert.ok(requests.at(-2).pathname.includes('/' + u.pathname.split('/')[3] + '/values/'));
       if (register?.status) return Response.json(register.body ?? {},{status:register.status});
       return Response.json({values:register ?? []});
+    }
+    if (decodeURIComponent(u.pathname).endsWith("/values/'每日出勤明細'!A1:L")) {
+      assert.equal(u.pathname.split('/')[3], requests.at(-2).pathname.split('/')[3]);
+      return Response.json({values: daily ?? []});
     }
     assert.match(decodeURIComponent(u.pathname),/\/values\/'工時核對'!A1:AH$/);
     assert.ok(values,'read attempted before authorizing a single file');
@@ -230,7 +234,7 @@ test('verified overview owner reads the admin view exclusively',async t=>{
   const requests=responses(t,[{files:[{...employee,ownedByMe:true},administrator]}],adminRows());
   const report=await loadReport('test-only',config);
   assert.equal(report.role,'admin');
-  assert.equal(requests.length,4);
+  assert.equal(requests.length,5);
   assert.equal(report.rows.length,1);
 });
 
@@ -239,7 +243,7 @@ test('the pinned reader can open the pinned overview with no ACL fields from Dri
   const requests = responses(t, [{files:[sharedOverview]}], adminRows(), 'test-overview-reader');
   const report = await loadReport('test-only',config);
   assert.equal(report.role, 'admin');
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
   assert.ok(requests[2].pathname.includes('/overview-fixture/'));
 });
 
@@ -355,7 +359,7 @@ test('weekly report shares the monthly Sheets read, sorts weeks and preserves un
   monthly.find(row=>row[0]==='實際－應上 h')[1]='-0.50';
   const requests = responses(t, [{files:[employee]}], weeklySheet(monthly, [weekFields,nextWeek,firstWeek]));
   const {rows} = await loadReport('test-only', config);
-  assert.equal(requests.length,4);
+  assert.equal(requests.length,5);
   assert.equal(rows[0].difference,-0.5);
   assert.deepEqual(rows[0].weeks, [
     {week:1,start:'2026/01/01',end:'2026/01/04',scheduled:8,actual:null,premium:0,totalSeconds:null,difference:null,hoursUnderReview:true,status:'待核對',gap:null},
@@ -559,7 +563,7 @@ test('trusted overview exposes per-person known, missing and rounded gaps', asyn
   ];
   const requests = responses(t,[{files:[administrator]}],[...metaRows(administrator.name),fields,...people]);
   const {rows} = await loadReport('test-only',config);
-  assert.equal(requests.length,4);
+  assert.equal(requests.length,5);
   assert.ok(requests[1].pathname.includes('overview-fixture'));
   assert.deepEqual(rows.map(row=>row.gap),[
     {hours:0,seconds:0,estimated:false}, null, {hours:1,seconds:null,estimated:false},
@@ -619,3 +623,37 @@ for (const [description,source,actual,premium,total] of [
   });
 }
 
+
+const dailyHeaders = ['姓名','日期','出勤項目','早診上班','早診下班','午診上班','午診下班','晚診上班','晚診下班','總時數','加成給付時數','假別時數'];
+function dailyFixture() {
+  return [
+    ['核對期間','2026/01/01 ～ 2026/01/04','對應報表更新','2026/01/04 19:00'], dailyHeaders,
+    [data[0],'2026/01/01','休','07:50','12:20','','','','','4小時30分','3小時51分18秒',''],
+    [data[0],'2026/01/02','出','08:00'],
+    [data[0],'2026/01/03','特休','','','','','','','0小時0分','','8小時'],
+    [data[0],'2026/01/04','例'],
+  ];
+}
+for (const variant of ['valid','foreign','duplicate','incomplete','stale','out-of-period']) {
+  test('daily attendance from the authorized report: ' + variant, async t => {
+    const fixture = dailyFixture();
+    if (variant === 'foreign') fixture[2][0] = '其他員工';
+    if (variant === 'duplicate') fixture[3][1] = fixture[2][1];
+    if (variant === 'incomplete') fixture.pop();
+    if (variant === 'stale') fixture[0][3] = '2026/01/03 19:00';
+    if (variant === 'out-of-period') fixture[5][1] = '2026/01/05';
+    responses(t,[{files:[employee]}],employeeRows(),null,[],[],fixture);
+    const report = await loadReport('test-only',config);
+    const days = report.rows[0].dailyAttendance;
+    if (variant === 'valid') {
+      assert.equal(days.length,4);
+      assert.deepEqual(days[1].shifts[0],['08:00','']);
+      assert.equal(days[0].premium,'3小時51分18秒');
+      assert.equal(days[2].leave,'8小時');
+      assert.equal(days[2].hours,'0小時0分');
+    } else {
+      assert.equal(days,undefined);
+      assert.equal(report.dailyStatus,variant === 'incomplete' ? 'ready' : variant === 'stale' ? 'stale' : 'invalid');
+    }
+  });
+}

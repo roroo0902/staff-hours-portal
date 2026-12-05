@@ -790,3 +790,26 @@ button.mh-row[aria-pressed="true"]{background:#e6f2eb;box-shadow:inset 3px 0 #38
   .work-components > div + div { padding-left: 7px; }
   .work-disclosure summary { padding-inline: 12px; }
 }
+
+.daily-attendance { padding-top: 12px; border-top: 1px solid var(--work-line); }
+.daily-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 12px; }
+.daily-heading h3 { margin: 0; font-size: 1rem; }
+.daily-heading span { color: var(--work-muted); font-size: .84rem; }
+.daily-table { width: 100%; font-size: .86rem; }
+.hours-dashboard .daily-table :is(th,td) { text-align: left; padding: 9px 7px; vertical-align: middle; }
+.hours-dashboard .daily-table thead th { color: var(--work-ink); background: #eaf1eb; }
+.hours-dashboard .daily-table tbody tr:nth-child(even) { background: #fafcf9; }
+.daily-empty { color: #68766e; }
+.daily-kind { display: inline-block; padding: 2px 8px; border-radius: 5px; background: #edf3f3; }
+.daily-kind[data-kind="休"] { background: #fff0c7; }
+.daily-kind[data-kind="例"] { background: #f8e1e5; }
+.daily-kind[data-kind="特休"] { background: #e0eedc; }
+@media (max-width: 760px) {
+  .daily-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .daily-table, .daily-table tbody { display: block; }
+  .hours-dashboard .daily-table tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 8px; border: 1px solid var(--work-line); border-radius: 8px; overflow: hidden; }
+  .hours-dashboard .daily-table tbody th { background: #eaf1eb; border: 0; grid-column: 1 / -1; }
+  .hours-dashboard .daily-table tbody td { display: block; min-width: 0; overflow-wrap: anywhere; }
+  .hours-dashboard .daily-table tbody td::before { display: block; content: attr(data-label); color: var(--work-muted); font-size: .75rem; }
+  .hours-dashboard .daily-table tbody td.daily-empty { display: none; }
+}

@@ -454,6 +454,32 @@ function parseReport(values, role, title) {
   return {role, period, asOf: String(values[2][1]), rows};
 }
 
+const dailyHeaders = ['姓名','日期','出勤項目','早診上班','早診下班','午診上班','午診下班','晚診上班','晚診下班','總時數','加成給付時數','假別時數'];
+
+function attachDailyAttendance(report, values) {
+  if (!values?.length) return 'missing';
+  const [meta, headers, ...entries] = values;
+  if (meta?.[0] !== '核對期間' || meta?.[2] !== '對應報表更新') invalid();
+  if (meta[1] !== report.period || meta[3] !== report.asOf) return 'stale';
+  if (headers?.length !== dailyHeaders.length || headers.some((v,i) => v !== dailyHeaders[i])) invalid();
+  const [start,end] = report.period.split(/\s*～\s*/).map(reportDate);
+  const dayCount = (Date.parse(end.replaceAll('/', '-') + 'T00:00:00Z') - Date.parse(start.replaceAll('/', '-') + 'T00:00:00Z')) / 86400000 + 1;
+  const people = new Map(report.rows.map(row => [row.name, new Map()]));
+  for (const cells of entries) {
+    if (!cells.some(Boolean)) continue;
+    const days = people.get(cells[0]);
+    const date = reportDate(cells[1]);
+    if (!days || days.has(date) || date < start || date > end || cells.length > dailyHeaders.length) invalid();
+    const [, , kind = '', amIn = '', amOut = '', pmIn = '', pmOut = '', nightIn = '', nightOut = '', hours = '', premium = '', leave = ''] = cells;
+    days.set(date, {date, kind, shifts:[[amIn,amOut],[pmIn,pmOut],[nightIn,nightOut]], hours, premium, leave});
+  }
+  for (const row of report.rows) {
+    const days = people.get(row.name);
+    if (days.size === dayCount) row.dailyAttendance = [...days.values()].sort((a,b) => a.date.localeCompare(b.date));
+  }
+  return 'ready';
+}
+
 export async function loadReport(accessToken, config, {signal} = {}) {
   if (typeof accessToken !== 'string' || !accessToken.trim()) throw new HoursReportError('auth');
   const issuer = config?.issuerFingerprint?.toLowerCase();
@@ -485,6 +511,16 @@ export async function loadReport(accessToken, config, {signal} = {}) {
   } catch(error) {
     if (!(error instanceof HoursReportError) || !['format','service'].includes(error.code)) throw error;
     report.historyStatus=error.code==='format'?'invalid':'unavailable';
+  }
+  const dailyRange = "'每日出勤明細'!A1:L";
+  const dailyUrl = new URL(url);
+  dailyUrl.pathname = '/v4/spreadsheets/' + encodeURIComponent(file.id) + '/values/' + encodeURIComponent(dailyRange);
+  try {
+    const response = await readGoogle(dailyUrl, accessToken, signal, dailyRange);
+    report.dailyStatus = attachDailyAttendance(report, response?.values);
+  } catch (error) {
+    if (!(error instanceof HoursReportError) || !['format','service'].includes(error.code)) throw error;
+    report.dailyStatus = error.code === 'format' ? 'invalid' : 'unavailable';
   }
   return report;
 }

@@ -356,6 +356,51 @@ function monthlyCard(row, overtime, stage) {
   return pair;
 }
 
+function dailyAttendance(row, data) {
+  const section = node('section', null, 'daily-attendance');
+  const title = node('div', null, 'daily-heading');
+  const month = /^(\d{4})\/(\d{2})/.exec(data.period);
+  title.append(node('h3', '每日出勤明細'), node('span', row.name + (month ? '｜' + (Number(month[1])-1911) + ' 年 ' + Number(month[2]) + ' 月' : '')));
+  section.append(title);
+  if (!row.dailyAttendance?.length) {
+    const message = data.dailyStatus === 'unavailable' ? '每日明細讀取失敗，請重新整理。' : '本核對期間的每日明細尚未同步完整。';
+    section.append(node('p', message));
+    return section;
+  }
+  const labels = ['日期','出勤項目','早診','午診','晚診','總時數','加成給付時數','假別時數'];
+  const table = node('table', null, 'daily-table');
+  table.setAttribute('aria-label', '每日出勤明細');
+  const head = table.createTHead().insertRow();
+  for (const label of labels) {
+    const th = node('th', label);
+    th.scope = 'col';
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const day of row.dailyAttendance) {
+    const tr = body.insertRow();
+    const weekday = new Date(day.date.replaceAll('/', '-') + 'T00:00:00Z').getUTCDay();
+    const date = node('th', day.date.slice(5) + '（' + '日一二三四五六'[weekday] + '）');
+    date.scope = 'row';
+    tr.append(date);
+    const shifts = day.shifts.map(([a,b]) => (a || b) ? (a || '缺上班') + '–' + (b || '缺下班') : '');
+    [day.kind, ...shifts, day.hours, day.premium, day.leave].forEach((value, index) => {
+      const cell = tr.insertCell();
+      cell.dataset.label = labels[index+1];
+      if (!value) cell.className = 'daily-empty';
+      if (index === 0 && value) {
+        const badge = node('span', value, 'daily-kind');
+        badge.dataset.kind = value;
+        cell.append(badge);
+      } else {
+        cell.textContent = value || '—';
+      }
+    });
+  }
+  section.append(table);
+  return section;
+}
+
 function monthlyDetails(row, data) {
   const details = node('details', null, 'work-disclosure month-details');
   const facts = reportFacts([['打卡＋加成合計', total(row)?.detail ?? '—']]);
@@ -363,7 +408,7 @@ function monthlyDetails(row, data) {
   const hint = node('small', null, 'work-detail-hint');
   hint.setAttribute('aria-hidden', 'true');
   heading.append(hint);
-  details.append(heading, facts, node('p', stamp(data), 'cutoff'));
+  details.append(heading, facts, node('p', stamp(data), 'cutoff'), dailyAttendance(row, data));
   return details;
 }
 

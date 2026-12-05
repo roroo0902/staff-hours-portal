@@ -188,6 +188,29 @@ function reportFacts(values) {
   return details;
 }
 
+function weeklyGapText(gap) {
+  const time = gap && overviewDuration(gap.seconds, gap.hours);
+  if (!time) return '待核對';
+  return (gap.estimated || time.approximate ? '約 ' : '') + time.hours + ' 小時 ' + time.minutes + ' 分';
+}
+
+function weeklyLeaveGap(week, entries, through) {
+  const gap = week.gap;
+  if (!gap || gap.seconds === 0) return gap;
+  if (!entries || !through || week.end > through) return null;
+  let seconds = gap.seconds ?? Math.round(gap.hours * 3600);
+  for (const entry of entries) {
+    const end = entry.end || entry.date;
+    if (entry.date > week.end || end && end < week.start) continue;
+    if (!entry.date || entry.date < week.start || end > week.end ||
+        !(isCreditableLeave(entry.category) || entry.confirmedOther) ||
+        !['已核對', '已登錄', '僅登錄'].includes(entry.status) || !known(entry.minutes)) return null;
+    seconds -= Math.round(entry.minutes * 60);
+  }
+  seconds = Math.max(0, seconds);
+  return { seconds, hours: seconds / 3600, estimated: gap.estimated || gap.seconds == null };
+}
+
 function detailsList(row) {
   return reportFacts([
     ['應上時數', withUnit(row.scheduled, '小時')],
@@ -196,7 +219,8 @@ function detailsList(row) {
     ['打卡＋加成合計', total(row)?.detail ?? '—'],
     ['打卡與應上差額', Number.isFinite(row.difference)
       ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '—'],
-    ['本週缺口（未扣請假）', row.gap ? gapMinutes(row) + ' 分鐘' : '—'],
+    ['本週缺口（未扣請假）', weeklyGapText(row.gap)],
+    ['本週缺口（含特休）', weeklyGapText(row.leaveGap)],
   ]);
 }
 
@@ -239,7 +263,13 @@ export function withMonthlyLeave(row, period) {
   }
   const appliedLeaveSeconds = row.gap && entries
     ? Math.min(leaveSeconds, row.gap.seconds ?? Math.round(row.gap.hours * 3600)) : null;
-  return { ...row, gap, leaveSeconds: entries ? leaveSeconds : null, appliedLeaveSeconds, leaveIncomplete: incomplete };
+  const onlyMonthlyTotals = history && !history.entries.length &&
+    Object.values(history.days ?? {}).some(days => days === null || days > 0);
+  const through = history || !asOf || asOf >= cutoff ? cutoff : asOf;
+  const weeks = row.weeks?.map(week => ({
+    ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through)
+  }));
+  return { ...row, weeks, gap, leaveSeconds: entries ? leaveSeconds : null, appliedLeaveSeconds, leaveIncomplete: incomplete };
 }
 
 const attendanceCategories = [
@@ -655,8 +685,8 @@ export function renderDashboard(host, data, isActive) {
       icon.append(image(state === 'done' ? './assets/star.png' : game + sprite + '.png'));
       control.append(icon, node('span', '第 ' + week.number + ' 週', 'node-label'),
         node('strong', week.future ? '未到期' : sum?.value ?? '—', 'node-total'));
-      if (entry?.gap?.hours > 0) {
-        control.append(node('span', '缺 ' + gapMinutes(entry) + ' 分', 'node-gap'));
+      if (entry && !week.future) {
+        control.append(node('span', '本週缺口（含特休） ' + weeklyGapText(entry.leaveGap), 'node-gap'));
       }
       on(control, 'click', () => show(week, entry, control));
       route.append(control);

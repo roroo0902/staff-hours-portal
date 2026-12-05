@@ -1,3 +1,4 @@
+import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs';
 import { config } from './portal-config.mjs?v=manager-reader-2';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
 import { renderDashboard } from './hours-dashboard.mjs?v=daily-attendance-1';
@@ -23,6 +24,8 @@ document.getElementById('copy-portal').addEventListener('click', async () => {
 });
 
 let accessToken = '';
+let profileGranted = false;
+let basicLogin = false;
 let expiresAt = 0;
 let generation = 0;
 let deadlineTimer;
@@ -30,6 +33,7 @@ let expiryTimer;
 let request;
 
 function clearReport() {
+  hideProfile();
   document.body.classList.remove('has-report');
   report.hidden = true;
   report.replaceChildren();
@@ -88,6 +92,9 @@ async function readReport() {
     });
     report.hidden = false;
     document.body.classList.add('has-report');
+    if (data.role === 'employee') {
+      void showProfile(data.rows[0].name, accessToken, profileGranted, request.signal);
+    }
     clearTimeout(deadlineTimer);
     refresh.disabled = false;
     notice.textContent = '已讀取工時與假別。使用共用裝置時，查詢完請登出。';
@@ -104,6 +111,7 @@ function startLogin() {
   }
   signOut('請選擇診所登記的 Google 帳號，並允許讀取查詢表。');
   const attempt = generation;
+  const requestProfile = !basicLogin;
   login.textContent = '重新選擇 Google 帳號';
   logout.textContent = '取消登入';
   logout.hidden = false;
@@ -114,14 +122,19 @@ function startLogin() {
       if (browser.mobile) openLoginHelp();
       return;
     }
-    signOut('登入未完成，請重新選擇 Google 帳號。');
+    if (requestProfile && ['access_denied','invalid_scope','admin_policy_enforced'].includes(error?.error)) {
+      basicLogin = true;
+      signOut('未取得個人設定授權。可再次登入，只查詢工時。');
+    } else {
+      signOut('登入未完成，請重新選擇 Google 帳號。');
+    }
   };
   try {
     // 每次按下登入都建立獨立 callback，讓先前視窗晚回來的結果失效。
     const oauth = window.google.accounts.oauth2;
     const client = oauth.initTokenClient({
       client_id: config.clientId,
-      scope: REPORT_SCOPES,
+      scope: requestProfile ? REPORT_SCOPES + ' ' + PROFILE_SCOPE : REPORT_SCOPES,
       include_granted_scopes: false,
       prompt: 'select_account',
       error_callback: failed,
@@ -130,9 +143,11 @@ function startLogin() {
         const seconds = Number(response.expires_in);
         if (response.error || !response.access_token || !Number.isFinite(seconds) ||
             seconds <= 0 || !oauth.hasGrantedAllScopes(response, ...REPORT_SCOPES.split(' '))) {
-          failed();
+          failed(response);
           return;
         }
+        basicLogin = false;
+        profileGranted = requestProfile && oauth.hasGrantedAllScopes(response, PROFILE_SCOPE);
         accessToken = response.access_token;
         const duration = Math.min(seconds, 15 * 60) * 1000;
         expiresAt = Date.now() + duration;
@@ -191,7 +206,7 @@ if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerp
       showLoadError();
       return;
     }
-    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，本頁只查詢診所分享給你的查詢檔。';
+    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，個人大頭照與 IG 設定另存於你自己的 Google 帳號。';
     login.hidden = false;
   };
   script.onerror = () => {

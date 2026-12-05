@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 let chromium;
 try { ({chromium} = require('playwright')); }
 catch { ({chromium} = require(join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'))); }
-const browser = await chromium.launch({channel:'chrome',headless:true});
+const browser = await chromium.launch({channel:'chrome',executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,headless:true});
 const origin = 'https://portal.example';
 const source = new URL('../', import.meta.url);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -46,6 +46,7 @@ async function main(role,width) {
     history.push(['小禾','2026/11','登錄','公喪假','','2026/11/02','480','已登錄']);
     const id = role === 'admin' ? overview : 'anonymous-personal';
     const requested = [];
+    let stored = null;
     await context.route('**/*',async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin === origin) {
@@ -60,8 +61,20 @@ async function main(role,width) {
           hasGrantedAllScopes(){return true}
         }}};`});
       }
-      const headers = {'access-control-allow-origin':origin,'access-control-allow-headers':'authorization'};
+      const headers = {'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,PATCH,POST,OPTIONS'};
       if (req.method()==='OPTIONS') return route.fulfill({status:204,headers});
+      if (url.searchParams.get('spaces') === 'appDataFolder') return route.fulfill({headers,json:{files:stored?[{id:'avatar1'}]:[]}});
+      if (url.pathname === '/drive/v3/files/avatar1') return route.fulfill({headers,json:stored});
+      if (url.pathname.startsWith('/upload/drive/v3/files')) {
+        assert.equal(req.headers().authorization, 'Bearer fixture');
+        if (req.method() === 'POST') {
+          assert.match(req.postData(), /appDataFolder/);
+          stored=JSON.parse(req.postData().match(/\{"photo":.*?\}/)[0]);
+        } else {
+          assert.equal(req.method(),'PATCH'); stored=req.postDataJSON();
+        }
+        return route.fulfill({headers,json:{id:'avatar1'}});
+      }
       if (req.method()!=='GET' || req.headers().authorization!=='Bearer fixture') return route.abort();
       if (url.origin==='https://www.googleapis.com' && url.pathname==='/drive/v3/files') {
         return route.fulfill({headers,json:{files:[{id,name,trashed:false,mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:role==='admin',owners:[{permissionId:owner}]}]}});
@@ -76,6 +89,39 @@ async function main(role,width) {
     const page = await context.newPage();
     await page.goto(origin);
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
+    if (role === 'employee') {
+      const edit=page.locator('#profile-edit'), ig=page.locator('#profile-handle'), save=page.locator('#profile-save');
+      await edit.click();
+      assert.equal(await page.locator('#profile-dialog').isVisible(),true);
+      await ig.fill('https://unrelated.example/');
+      await save.click();
+      assert.match(await page.locator('#profile-message').innerText(),/有效/);
+      await ig.fill('https://www.instagram.com/fixture.staff/?igsh=abc');
+      await page.locator('#profile-file').setInputFiles(fileURLToPath(new URL('assets/star.png',source)));
+      await page.locator('#profile-preview img').waitFor();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await save.click();
+      await page.locator('#profile-avatar img').waitFor();
+      assert.equal(await page.locator('#profile-avatar').getAttribute('href'),'https://www.instagram.com/fixture.staff/');
+      assert.match(stored.photo,/^data:image\/jpeg;base64,/);
+      await page.locator('#refresh').click();
+      await page.locator('#profile-avatar img').waitFor();
+      requested.length=0;
+      await edit.click();
+      await page.locator('#profile-remove').click();
+      await ig.fill('');
+      await page.locator('#profile-cancel').click();
+      assert.ok(await page.locator('#profile-avatar img').isVisible());
+      await edit.click();
+      await page.locator('#profile-remove').click();
+      await ig.fill('');
+      await save.click();
+      await page.locator('#profile-dialog').waitFor({state:'hidden'});
+      assert.deepEqual(stored,{photo:'',handle:''});
+      assert.equal(await page.locator('#profile-avatar').getAttribute('href'),null);
+      await page.locator('#refresh').click();
+      await edit.waitFor();
+    }
     if (role === 'admin') await page.getByRole('button',{name:'查看小禾的個人工時'}).click();
     const gap = page.locator('.work-gap');
     assert.equal(await gap.getByLabel('當週特休').count(),0);
@@ -87,7 +133,7 @@ async function main(role,width) {
     assert.ok(await gap.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.locator('.week-node').nth(2).click();
     assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);
-    assert.match(await page.locator('.week-detail').innerText(), /60 分鐘/);
+    assert.match(await page.locator('.week-detail').innerText(), /本週缺口（未扣請假）\s*1 小時 0 分/);
     if (role === 'admin') {
       await page.getByRole('button',{name:'‹ 全員總覽'}).click();
       const first = page.locator('.overview-table tbody tr').first();

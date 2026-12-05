@@ -211,14 +211,32 @@ function weeklyLeaveGap(week, entries, through) {
   return { seconds, hours: seconds / 3600, estimated: gap.estimated || gap.seconds == null };
 }
 
+function weeklyBadge(row, unresolved) {
+  if (!row || unresolved || !row.leaveGap || row.leaveGap.estimated ||
+      !known(row.scheduled) || !known(row.actual)) {
+    return ['pending', '待核對'];
+  }
+  const surplus = Math.round((row.actual - row.scheduled) * 3600);
+  const seconds = surplus > 0 ? surplus : -row.leaveGap.seconds;
+  if (!seconds) return ['balanced', '0'];
+  const {hours, minutes} = overviewDuration(Math.abs(seconds));
+  const duration = [hours && hours + ' 小時', minutes && minutes + ' 分'].filter(Boolean).join(' ') || '不到 1 分';
+  return seconds > 0 ? ['surplus', '+' + duration] : ['shortfall', '−' + duration];
+}
+
+function weekHours(hours) {
+  if (!known(hours)) return '—';
+  return clockDuration(Math.round(hours * 3600)).replace(/ 0 秒$/, '').replace(/ 0 分$/, '');
+}
+
 function detailsList(row) {
   return reportFacts([
-    ['應上時數', withUnit(row.scheduled, '小時')],
-    ['實際打卡', withUnit(row.actual, '小時')],
-    ['加班加成', withUnit(row.premium, '小時')],
+    ['應上時數', weekHours(row.scheduled)],
+    ['實際打卡', weekHours(row.actual)],
+    ['加班加成', weekHours(row.premium)],
     ['打卡＋加成合計', total(row)?.detail ?? '—'],
     ['打卡與應上差額', Number.isFinite(row.difference)
-      ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + withUnit(Math.abs(row.difference), '小時') : '—'],
+      ? (row.difference < 0 ? '少 ' : row.difference > 0 ? '多 ' : '') + weekHours(Math.abs(row.difference)) : '—'],
     ['本週缺口（未扣請假）', weeklyGapText(row.gap)],
     ['本週缺口（含特休）', weeklyGapText(row.leaveGap)],
   ]);
@@ -685,8 +703,9 @@ export function renderDashboard(host, data, isActive) {
       icon.append(image(state === 'done' ? './assets/star.png' : game + sprite + '.png'));
       control.append(icon, node('span', '第 ' + week.number + ' 週', 'node-label'),
         node('strong', week.future ? '未到期' : sum?.value ?? '—', 'node-total'));
-      if (entry && !week.future) {
-        control.append(node('span', '本週缺口（含特休） ' + weeklyGapText(entry.leaveGap), 'node-gap'));
+      if (!week.future) {
+        const [kind, label] = weeklyBadge(entry, unresolved);
+        control.append(node('span', label, 'node-gap badge-' + kind));
       }
       on(control, 'click', () => show(week, entry, control));
       route.append(control);

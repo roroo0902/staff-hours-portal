@@ -95,6 +95,12 @@ function gapMinutes(row) {
   return '約 ' + amount(hours * 60);
 }
 
+function weekHeading(week) {
+  const start = shortDate(week.start);
+  const dates = week.start === week.end ? start : start + '–' + shortDate(week.end);
+  return '第 ' + week.number + ' 週　' + dates;
+}
+
 function shortDate(date) {
   return date.slice(5);
 }
@@ -623,7 +629,7 @@ export function renderDashboard(host, data, isActive) {
       const label = node('label', '查看週次', 'period-control');
       const select = node('select');
       for (const week of weeks) {
-        const option = node('option', '第 ' + week.number + ' 週　' + shortDate(week.start) + '–' + shortDate(week.end) + (week.future ? '（未到期）' : ''));
+        const option = node('option', weekHeading(week) + (week.future ? '（未到期）' : ''));
         option.value = String(week.number); select.append(option);
       }
       select.value = String(selected);
@@ -686,7 +692,7 @@ export function renderDashboard(host, data, isActive) {
       detail.hidden = !expand;
       detail.replaceChildren();
       if (!expand) return;
-      detail.append(node('h4', '第 ' + week.number + ' 週　' + shortDate(week.start) + '–' + shortDate(week.end)));
+      detail.append(node('h4', weekHeading(week)));
       if (entry) detail.append(detailsList(entry));
       else detail.append(node('p', week.future ? '這一週尚未到期。' : '—'));
     }

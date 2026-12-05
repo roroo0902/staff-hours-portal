@@ -178,9 +178,8 @@ async function playOvertime(stage) {
   }
 }
 
-function reportFacts(row, values) {
+function reportFacts(values) {
   const details = node('dl', null, 'report-facts');
-  if (!row.hoursUnderReview) values.push(['打卡核對狀態', row.status.replace(/^待核對[：:]/, '')]);
   for (const [label, value] of values) {
     const pair = node('div');
     pair.append(node('dt', label), node('dd', value));
@@ -190,7 +189,7 @@ function reportFacts(row, values) {
 }
 
 function detailsList(row) {
-  return reportFacts(row, [
+  return reportFacts([
     ['應上時數', withUnit(row.scheduled, '小時')],
     ['實際打卡', withUnit(row.actual, '小時')],
     ['加班加成', withUnit(row.premium, '小時')],
@@ -359,7 +358,7 @@ function monthlyCard(row, overtime, stage) {
 
 function monthlyDetails(row, data) {
   const details = node('details', null, 'work-disclosure month-details');
-  const facts = reportFacts(row, [['打卡＋加成合計', total(row)?.detail ?? '—']]);
+  const facts = reportFacts([['打卡＋加成合計', total(row)?.detail ?? '—']]);
   const heading = node('summary', '工時計算明細');
   const hint = node('small', null, 'work-detail-hint');
   hint.setAttribute('aria-hidden', 'true');

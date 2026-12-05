@@ -477,7 +477,15 @@
 .week-node:is([data-state="future"], [data-state="missing"]) .node-total { color: var(--dashboard-muted); font-size: .84rem; font-weight: 500; }
 .node-gap { margin-top: 2px; max-width: 100%; overflow-wrap: anywhere; }
 .week-detail { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--dashboard-line); color: #354d5c; font-size: .89rem; }
-.week-detail h4 { margin: 0 0 4px; }
+.week-detail h4 {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #f1eafa;
+  color: #50306f;
+  line-height: 1.45;
+}
 .game-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 .hours-dashboard .overtime-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 7px 15px; color: #283744; background: #ffd160; border: 2px solid #38424a; border-radius: 5px; box-shadow: 0 2px #38424a; font-size: .95rem; font-weight: 720; }
 .overtime-button img { width: 13px; height: auto; image-rendering: pixelated; }

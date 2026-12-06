@@ -1,4 +1,5 @@
 import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-guide-1';
+import { createScheduleImport } from './schedule-import.mjs?v=1';
 import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
@@ -569,6 +570,7 @@ export function renderDashboard(host, data, isActive) {
   const admin = data.role === 'admin';
   data = { ...data, rows: data.rows.map(row => withMonthlyLeave(row, data.period)) };
   let overviewMode = 'hours';
+  let scheduleImport;
   let reviewOnly = false;
   const leaveFilters = {name: '', category: ''};
   const weeks = reportWeeks(data);
@@ -622,10 +624,15 @@ export function renderDashboard(host, data, isActive) {
 
   function overview() {
     host.classList.remove('personal-hours');
-    const nav = switcher([['hours', '工時總覽'], ['leave', '假別總覽']], overviewMode, mode => {
+    const nav = switcher([['hours', '工時總覽'], ['leave', '假別總覽'], ['schedule', '上傳排班表']], overviewMode, mode => {
       overviewMode = mode;
       overview();
     });
+    if (overviewMode === 'schedule') {
+      scheduleImport ??= createScheduleImport();
+      page.replaceChildren(nav, scheduleImport);
+      return;
+    }
     page.replaceChildren(nav, overviewMode === 'leave'
       ? leaveOverviewView(data, leaveFilters, on, openPerson) : hoursOverview());
   }

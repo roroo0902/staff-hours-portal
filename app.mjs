@@ -1,7 +1,7 @@
 import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
 import { config } from './portal-config.mjs?v=manager-reader-2';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=weekly-review-1';
+import { renderDashboard } from './hours-dashboard.mjs?v=weekly-review-1&schedule=1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=daily-attendance-1';
 
 const notice = document.getElementById('notice');

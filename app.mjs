@@ -1,4 +1,4 @@
-import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs';
+import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
 import { config } from './portal-config.mjs?v=manager-reader-2';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
 import { renderDashboard } from './hours-dashboard.mjs?v=attendance-review-1';
@@ -205,7 +205,7 @@ if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerp
       showLoadError();
       return;
     }
-    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，個人大頭照與 IG 設定另存於你自己的 Google 帳號。';
+    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，大頭照另存於你自己的 Google 帳號。';
     login.hidden = false;
   };
   script.onerror = () => {

@@ -7,20 +7,6 @@ const dialog = el('dialog');
 let session;
 let draftPhoto = '';
 let selection = 0;
-const blank = () => ({photo: '', handle: ''});
-
-function instagram(value) {
-  let handle = value.trim();
-  if (!handle) return '';
-  if (/^(?:https?:\/\/)?(?:www\.)?instagram\.com\//i.test(handle)) {
-    const url = new URL(/^https?:/i.test(handle) ? handle : 'https://' + handle);
-    handle = url.pathname.replace(/^\//, '').replace(/\/$/, '');
-  } else handle = handle.replace(/^@/, '');
-  if (!/^[a-z\d_](?:[a-z\d._]{0,28}[a-z\d_])?$/i.test(handle) || handle.includes('..')) {
-    throw Error('請輸入有效的 IG 帳號或個人頁連結。');
-  }
-  return handle.toLowerCase();
-}
 
 async function drive(s, url, options = {}) {
   const response = await fetch(url, {...options, headers: {
@@ -50,20 +36,10 @@ function showAvatar(node, name, photo) {
 }
 
 function render(s) {
-  const {name, profile} = s;
-  const avatar = el('avatar'), ig = el('ig');
-  showAvatar(avatar, name, profile.photo);
-  el('name').textContent = name;
-  avatar.setAttribute('aria-label', name + (profile.handle ? '的 Instagram（另開視窗）' : '的大頭照'));
-  ig.hidden = !profile.handle;
-  if (profile.handle) {
-    avatar.href = ig.href = 'https://www.instagram.com/' + profile.handle + '/';
-    ig.textContent = '@' + profile.handle;
-  } else {
-    avatar.removeAttribute('href');
-    ig.removeAttribute('href');
-    ig.textContent = '';
-  }
+  const avatar = el('avatar');
+  showAvatar(avatar, s.name, s.photo);
+  avatar.setAttribute('aria-label', s.name + '的大頭照');
+  el('name').textContent = s.name;
 }
 
 export function hideProfile() {
@@ -73,14 +49,13 @@ export function hideProfile() {
   if (dialog.open) dialog.close();
   el('form').reset();
   el('card').hidden = true;
-  for (const name of ['avatar','name','ig','status','message','preview']) el(name).replaceChildren();
+  for (const name of ['avatar','name','status','message','preview']) el(name).replaceChildren();
   el('avatar').removeAttribute('aria-label');
-  for (const name of ['avatar','ig']) el(name).removeAttribute('href');
 }
 
 export async function showProfile(name, token, granted, signal) {
   hideProfile();
-  const s = session = {name, token, signal, profile:blank(), id:'', ready:false};
+  const s = session = {name, token, signal, photo:'', id:'', ready:false};
   render(s);
   el('card').hidden = false;
   el('edit').disabled = true;
@@ -95,7 +70,7 @@ export async function showProfile(name, token, granted, signal) {
       const photo = data.photo || '';
       if (typeof photo !== 'string' || photo.length > 350000 ||
           (photo && !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo))) throw Error('照片格式錯誤。');
-      s.profile = {photo, handle:instagram(data.handle || '')};
+      s.photo = photo;
     }
     if (s !== session) return;
     s.ready = true;
@@ -115,8 +90,7 @@ el('edit').onclick = () => {
   if (!session?.ready) return;
   el('form').reset();
   for (const control of el('form').elements) control.disabled = false;
-  el('handle').value = session.profile.handle ? '@' + session.profile.handle : '';
-  draftPhoto = session.profile.photo;
+  draftPhoto = session.photo;
   el('save').disabled = false;
   el('message').textContent = '';
   preview();
@@ -166,9 +140,9 @@ el('file').onchange = async () => {
   }
 };
 
-async function write(s, profile) {
+async function write(s, photo) {
   const id = s.id || await find(s);
-  const body = JSON.stringify(profile);
+  const body = JSON.stringify({photo});
   if (id) {
     await drive(s, upload + '/' + id + '?uploadType=media&fields=id', {
       method:'PATCH', headers:{'Content-Type':'application/json'}, body,
@@ -189,21 +163,18 @@ el('form').onsubmit = async event => {
   event.preventDefault();
   const s = session;
   if (!s?.ready || el('save').disabled) return;
-  let handle;
-  try { handle = instagram(el('handle').value); }
-  catch { el('message').textContent = '請輸入有效的 IG 帳號或個人頁連結。'; el('handle').focus(); return; }
-  const profile = {photo:draftPhoto, handle};
+  const photo = draftPhoto;
   const controls = [...el('form').elements];
   controls.forEach(control => { control.disabled = true; });
   s.saving = true;
   el('message').textContent = '儲存中…';
   try {
-    s.id = await write(s, profile);
+    s.id = await write(s, photo);
     if (s !== session) return;
-    s.profile = profile;
+    s.photo = photo;
     render(s);
     dialog.close();
-    el('status').textContent = '已儲存個人設定。';
+    el('status').textContent = photo ? '已儲存大頭照。' : '已移除大頭照。';
   } catch {
     if (s === session) el('message').textContent = '儲存失敗，請再試一次。';
   } finally {

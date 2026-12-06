@@ -68,6 +68,13 @@
   text-shadow: 2px 2px 0 #fff8cf;
 }
 .level-heading h1 span { display: inline-block; }
+.level-subtitle {
+  margin-top: 6px;
+  color: var(--night);
+  font-size: .9375rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
 .kingdom .access, .kingdom #report { background: var(--paper); }
 .kingdom .access {
   display: grid;

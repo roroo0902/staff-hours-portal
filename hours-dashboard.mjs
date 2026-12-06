@@ -294,10 +294,12 @@ export function withMonthlyLeave(row, period) {
     Object.values(history.days ?? {}).some(days => days === null || days > 0);
   const through = history || !asOf || asOf >= cutoff ? cutoff : asOf;
   const weeks = row.weeks?.map(week => {
-    const missingPunch = row.dailyAttendance?.some(day => day.date >= week.start && day.date <= week.end &&
+    const missingPunch = row.dailyAttendance?.find(day => day.date >= week.start && day.date <= week.end &&
       day.shifts.some(([start, end]) => Boolean(start) !== Boolean(end)));
     if (!week.gap || week.hoursUnderReview || /待|缺|暫|未/.test(week.status) || missingPunch) {
-      return { ...week, difference: null, gap: null, leaveGap: null };
+      const reviewReason = missingPunch ? shortDate(missingPunch.date) + ' 上下班打卡不完整。'
+        : /待|缺|暫|未/.test(week.status) ? week.status : '排班或打卡資料待核對。';
+      return { ...week, difference: null, gap: null, leaveGap: null, reviewReason };
     }
     return { ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through) };
   });
@@ -817,8 +819,7 @@ export function renderDashboard(host, data, isActive) {
       detail.append(node('h4', weekHeading(week)));
       if (entry) {
         if (weeklyBadge(entry)[0] === 'pending') {
-          const reason = !entry.gap ? '排班或打卡資料待核對。'
-            : !total(entry) ? '打卡與加成合計待核對。' : '扣除請假後的週差額待核對。';
+          const reason = entry.reviewReason || (!total(entry) ? '打卡與加成合計待核對。' : '扣除請假後的週差額待核對。');
           detail.append(node('p', reason));
         }
         detail.append(detailsList(entry));

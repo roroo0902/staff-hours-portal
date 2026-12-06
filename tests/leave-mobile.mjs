@@ -152,6 +152,7 @@ async function main(role,width) {
     const pending = page.locator('.week-node').first();
     await pending.click();
     assert.equal(await pending.locator('.node-gap').innerText(),'待核對');
+    assert.equal(await page.locator('.week-detail > p').innerText(),'待核對：打卡或假別');
     assert.match(await page.locator('.week-detail').innerText(),/本週缺口（未扣請假）\s*待核對/);
     assert.match(await page.locator('.week-detail').innerText(),/本週缺口（含特休）\s*待核對/);
     assert.match(await page.locator('.week-detail').innerText(),/打卡＋加成合計\s*8 小時 0 分 0 秒/);

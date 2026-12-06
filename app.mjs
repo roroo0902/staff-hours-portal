@@ -92,9 +92,8 @@ async function readReport() {
     });
     report.hidden = false;
     document.body.classList.add('has-report');
-    if (data.role === 'employee') {
-      void showProfile(data.rows[0].name, accessToken, profileGranted, request.signal);
-    }
+    const profileName = data.role === 'admin' ? '管理者' : data.rows[0].name;
+    void showProfile(profileName, accessToken, profileGranted, request.signal);
     clearTimeout(deadlineTimer);
     refresh.disabled = false;
     notice.textContent = '已讀取工時與假別。使用共用裝置時，查詢完請登出。';

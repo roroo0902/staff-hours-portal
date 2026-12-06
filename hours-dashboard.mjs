@@ -200,6 +200,12 @@ function weeklyGapText(gap) {
   return (gap.estimated || time.approximate ? '約 ' : '') + time.hours + ' 小時 ' + time.minutes + ' 分';
 }
 
+function confirmedDailyLeave(entry) {
+  return entry.date && (!entry.end || entry.end === entry.date) &&
+    (isCreditableLeave(entry.category) || entry.confirmedOther) &&
+    ['已登錄', '僅登錄', '已核對', '待核對：假別細分'].includes(entry.status) && known(entry.minutes);
+}
+
 function weeklyLeaveGap(week, entries, through) {
   const gap = week.gap;
   if (!gap || gap.seconds === 0) return gap;
@@ -208,17 +214,15 @@ function weeklyLeaveGap(week, entries, through) {
   for (const entry of entries) {
     const end = entry.end || entry.date;
     if (entry.date > week.end || end && end < week.start) continue;
-    if (!entry.date || entry.date < week.start || end > week.end ||
-        !(isCreditableLeave(entry.category) || entry.confirmedOther) ||
-        !['已核對', '已登錄', '僅登錄'].includes(entry.status) || !known(entry.minutes)) return null;
+    if (entry.date < week.start || end > week.end || !confirmedDailyLeave(entry)) return null;
     seconds -= Math.round(entry.minutes * 60);
   }
   seconds = Math.max(0, seconds);
   return { seconds, hours: seconds / 3600, estimated: gap.estimated || gap.seconds == null };
 }
 
-function weeklyBadge(row, unresolved) {
-  if (!row || unresolved || !row.leaveGap || row.leaveGap.estimated ||
+function weeklyBadge(row) {
+  if (!total(row) || !row.leaveGap || row.leaveGap.estimated ||
       !known(row.scheduled) || !known(row.actual)) {
     return ['pending', '待核對'];
   }
@@ -268,9 +272,7 @@ export function withMonthlyLeave(row, period) {
   let leaveSeconds = 0;
   for (const entry of entries ?? []) {
     if (entry.date && (entry.date > cutoff || (entry.end || entry.date) < month + '/01')) continue;
-    if (!entry.date || (entry.end && entry.end !== entry.date) ||
-        !(isCreditableLeave(entry.category) || entry.confirmedOther) ||
-        !['已登錄', '僅登錄', '已核對', '待核對：假別細分'].includes(entry.status) || !known(entry.minutes)) {
+    if (!confirmedDailyLeave(entry)) {
       incomplete = true;
       continue;
     }
@@ -290,9 +292,14 @@ export function withMonthlyLeave(row, period) {
   const onlyMonthlyTotals = history && !history.entries.length &&
     Object.values(history.days ?? {}).some(days => days === null || days > 0);
   const through = history || !asOf || asOf >= cutoff ? cutoff : asOf;
-  const weeks = row.weeks?.map(week => ({
-    ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through)
-  }));
+  const weeks = row.weeks?.map(week => {
+    const missingPunch = row.dailyAttendance?.some(day => day.date >= week.start && day.date <= week.end &&
+      day.shifts.some(([start, end]) => Boolean(start) !== Boolean(end)));
+    if (!week.gap || week.hoursUnderReview || /待|缺|暫|未/.test(week.status) || missingPunch) {
+      return { ...week, difference: null, gap: null, leaveGap: null };
+    }
+    return { ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through) };
+  });
   return { ...row, weeks, gap, leaveSeconds: entries ? leaveSeconds : null, appliedLeaveSeconds, leaveIncomplete: incomplete };
 }
 
@@ -652,13 +659,25 @@ export function renderDashboard(host, data, isActive) {
       }
       if (!row.dailyAttendance?.length) add(missingDailyMessage(data));
       if (!items.length && (row.hoursUnderReview || /待核對/.test(row.status))) add(row.status?.includes('待核對') ? row.status : '月報工時待核對');
+      for (const week of weeks) {
+        if (week.future) continue;
+        const entry = row.weeks?.find(item => item.week === week.number);
+        if (weeklyBadge(entry)[0] !== 'pending') continue;
+        const link = button('第 ' + week.number + ' 週工時待核對', 'review-item');
+        on(link, 'click', () => {
+          personal(row, week.number);
+          const active = page.querySelector('.week-node[aria-pressed="true"]');
+          active.focus();
+        });
+        items.push(link);
+      }
       if (!items.length) continue;
       const group = node('div', null, 'review-person');
       group.append(node('strong', row.name), ...items);
       section.append(group);
       count++;
     }
-    if (!count) section.append(node('p', '本期沒有單邊打卡或月報待核對項目。'));
+    if (!count) section.append(node('p', '本期沒有待核對項目。'));
     return section;
   }
 
@@ -712,7 +731,9 @@ export function renderDashboard(host, data, isActive) {
           const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent);
           const gapTime = overviewDuration(entry?.gap?.seconds, entry?.gap?.hours);
           if (gapTime && entry.gap.estimated) gapTime.approximate = true;
-          const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', absent);
+          const pendingWeek = prefix === '本週' && week && !week.future && weeklyBadge(entry)[0] === 'pending';
+          const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', pendingWeek ? '待核對' : absent);
+          if (pendingWeek && gapTime) gap.append(node('br'), node('small', '週差額待核對'));
           if (entry?.gap?.hours > 0) gap.classList.add('has-gap');
           line.append(totalCell, gap);
         }
@@ -787,14 +808,20 @@ export function renderDashboard(host, data, isActive) {
       detail.replaceChildren();
       if (!expand) return;
       detail.append(node('h4', weekHeading(week)));
-      if (entry) detail.append(detailsList(entry));
-      else detail.append(node('p', week.future ? '這一週尚未到期。' : '—'));
+      if (entry) {
+        if (weeklyBadge(entry)[0] === 'pending') {
+          const reason = !entry.gap ? '排班或打卡資料待核對。'
+            : !total(entry) ? '打卡與加成合計待核對。' : '扣除請假後的週差額待核對。';
+          detail.append(node('p', reason));
+        }
+        detail.append(detailsList(entry));
+      } else detail.append(node('p', week.future ? '這一週尚未到期。' : '本週工時資料待核對。'));
     }
     for (const week of weeks) {
       const entry = row.weeks?.find(item => item.week === week.number);
       const sum = total(entry);
-      const unresolved = entry && (!sum || !entry.gap || entry.hoursUnderReview || /待|缺|暫|未/.test(entry.status));
-      const state = week.future ? 'future' : !entry ? 'missing' : unresolved ? 'pending' : 'done';
+      const [kind, label] = weeklyBadge(entry);
+      const state = week.future ? 'future' : !entry ? 'missing' : kind === 'pending' ? 'pending' : 'done';
       const control = button('', 'week-node');
       control.dataset.state = state;
       control.setAttribute('aria-pressed','false'); control.setAttribute('aria-controls',detail.id);
@@ -804,7 +831,6 @@ export function renderDashboard(host, data, isActive) {
       control.append(icon, node('span', '第 ' + week.number + ' 週', 'node-label'),
         node('strong', week.future ? '未到期' : sum?.value ?? '—', 'node-total'));
       if (!week.future) {
-        const [kind, label] = weeklyBadge(entry, unresolved);
         control.append(node('span', label, 'node-gap badge-' + kind));
       }
       on(control, 'click', () => show(week, entry, control));

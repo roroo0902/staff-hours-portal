@@ -34,7 +34,12 @@ async function main(role,width) {
     const weekly = [['員工','週次','起日','迄日','應上班 h','實際打卡 h','加班加成 h','差額 h','待核天數','核對狀態']];
     const periods = [['01','01'],['02','08'],['09','15'],['16','22'],['23','29']];
     for (const person of (role === 'admin' ? ['小禾','小晴'] : ['小禾'])) {
-      periods.forEach(([start,end], i) => weekly.push([person,i+1,'2026/11/'+start,'2026/11/'+end,8,7,0,-1,0,'已核對']));
+      periods.forEach(([start,end], i) => {
+        if (person === '小晴' && i === 4) return; // This employee's last elapsed week has not synced.
+        const actual = [8, 6, 7, 9, 5][i];
+        weekly.push([person,i+1,'2026/11/'+start,'2026/11/'+end,8,actual,0,actual-8,
+          i === 0 ? 1 : 0, i === 0 ? '待核對：打卡或假別' : '已核對']);
+      });
     }
     weekly.forEach((cells, i) => {
       const line = (month[i] ??= []);
@@ -144,6 +149,15 @@ async function main(role,width) {
     assert.match(await page.locator('.month-details').innerText(), /打卡＋加成合計/);
     assert.doesNotMatch(await page.locator('.month-details').innerText(), /應上時數|請假實際抵扣|打卡與應上差額/);
     assert.ok(await gap.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    const pending = page.locator('.week-node').first();
+    await pending.click();
+    assert.equal(await pending.locator('.node-gap').innerText(),'待核對');
+    assert.match(await page.locator('.week-detail').innerText(),/本週缺口（未扣請假）\s*待核對/);
+    assert.match(await page.locator('.week-detail').innerText(),/本週缺口（含特休）\s*待核對/);
+    assert.match(await page.locator('.week-detail').innerText(),/打卡＋加成合計\s*8 小時 0 分 0 秒/);
+    assert.equal(await page.locator('.week-node').nth(1).locator('.node-gap').innerText(),'0');
+    assert.equal(await page.locator('.week-node').nth(3).locator('.node-gap').innerText(),'+1 小時');
+    assert.equal(await page.locator('.week-node').nth(4).locator('.node-gap').innerText(),'−3 小時');
     await page.locator('.week-node').nth(2).click();
     assert.match(await page.locator('.week-detail h4').innerText(), /第 3 週/);
     assert.match(await page.locator('.week-detail').innerText(), /本週缺口（未扣請假）\s*1 小時 0 分/);
@@ -151,6 +165,16 @@ async function main(role,width) {
       await page.getByRole('button',{name:'‹ 全員總覽'}).click();
       const first = page.locator('.overview-table tbody tr').first();
       assert.match(await first.locator('[data-label="本月排班缺口"]').innerText(), /0\s*小時\s*00\s*分/);
+      await page.getByRole('combobox',{name:'查看週次'}).selectOption('1');
+      assert.equal(await first.locator('[data-label="本週排班缺口"]').innerText(),'待核對');
+      await page.getByRole('combobox',{name:'查看週次'}).selectOption('5');
+      const second = page.locator('.overview-table tbody tr').nth(1);
+      assert.equal(await second.locator('[data-label="本週排班缺口"]').innerText(),'待核對');
+      await page.getByRole('checkbox',{name:'只看待核對'}).check();
+      await page.locator('.review-person').filter({hasText:'小晴'}).getByRole('button',{name:'第 5 週工時待核對'}).click();
+      assert.equal(await page.locator('.week-node').nth(4).getAttribute('data-state'),'missing');
+      assert.match(await page.locator('.week-detail').innerText(),/第 5 週[\s\S]*本週工時資料待核對/);
+      await page.getByRole('button',{name:'‹ 全員總覽'}).click();
     }
     await page.getByRole('button',{name:role==='admin'?'假別總覽':'我的假別',exact:true}).click();
     const report = page.locator('#report');

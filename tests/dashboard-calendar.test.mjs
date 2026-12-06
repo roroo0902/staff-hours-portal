@@ -39,6 +39,34 @@ const period = '2026/11/01 ～ 2026/11/22';
 const leave = (date, minutes, category = '特休', status = '已登錄') => ({date, minutes, category, status});
 const history = entries => [{month:'2026/11', days:{特休:9}, entries}];
 
+test('a pending report or a single-sided shift suppresses only its own weekly difference and gaps', () => {
+  const weeks = [['01','01'],['02','08'],['09','15']].map(([start,end], index) => ({
+    week:index + 1, start:'2026/11/' + start, end:'2026/11/' + end,
+    status:index === 0 ? '待核對：打卡或假別' : '已核對', actual:8, scheduled:8,
+    totalSeconds:28800, difference:0, gap:{hours:0, seconds:0, estimated:false}
+  }));
+  const dailyAttendance = [{date:'2026/11/08',shifts:[['08:00','12:00'],['','16:00']]}];
+  const result = withMonthlyLeave({...gapRow, weeks, dailyAttendance},period);
+  for (const week of result.weeks.slice(0,2)) {
+    assert.equal(week.totalSeconds,28800);
+    assert.deepEqual([week.difference,week.gap,week.leaveGap],[null,null,null]);
+  }
+  assert.equal(result.weeks[2].difference,0);
+  assert.equal(result.weeks[2].leaveGap.seconds,0);
+});
+
+test('only dated, confirmed leave credits the weekly balance, preserving the raw gap', () => {
+  const week = {week:2,start:'2026/11/02',end:'2026/11/08',gap:gapRow.gap,status:'已核對'};
+  const adjust = entries => withMonthlyLeave({...gapRow,weeks:[week],monthlyHistory:history(entries)},period).weeks[0];
+  const settled = adjust([leave('2026/11/03',120,'公喪假','待核對：假別細分')]);
+  assert.equal(settled.gap.seconds,36000);
+  assert.equal(settled.leaveGap.seconds,28800);
+  assert.equal(adjust([{...leave('2026/11/03',120),end:'2026/11/04'}]).leaveGap,null);
+  assert.equal(adjust([leave('2026/11/03',null)]).leaveGap,null);
+  assert.equal(adjust([]).leaveGap,null);
+  assert.equal(adjust([leave('2026/11/09',null)]).leaveGap.seconds,36000);
+});
+
 test('dated statutory leave credits hours once up to the gap; unresolved other leave and period-only cases do not', () => {
   const entries = [leave('2026/11/02',480,'公喪假'),leave('2026/11/03',480,'公喪假'),leave('2026/11/04',480,'公喪假'),
     leave('2026/11/05',30,'其他假期'), {...leave('2026/11/06',60,'其他假期'),confirmedOther:true}];

@@ -164,3 +164,23 @@
 @media (max-width: 380px) {
   .overview-nav[aria-label="管理者總覽"]:has(> button:nth-child(3)) { gap: 9px; margin-inline: 10px; }
 }
+
+.si-review-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 560px; }
+.si-archive { display: grid; justify-items: start; gap: 12px; margin-block: 12px; }
+.si-archive-list, .si-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; max-width: 100%; }
+.si-archive-list[hidden] { display: none; }
+.si-archive-list label, .si-filters label { display: grid; gap: 4px; min-width: 0; max-width: 100%; font-weight: 650; }
+.si-archive-list select, .si-filters select, .si-filters input[type="search"] {
+  min-height: 42px; max-width: 100%; border: 1px solid #8b999a; border-radius: 5px;
+  padding: 6px 10px; background: #fffefb; color: inherit; font: inherit; font-weight: 400;
+}
+.si-archive-list select { width: min(32rem, 100%); }
+.si-original { color: var(--si-accent); font-weight: 650; }
+.si-filters { margin-block: 16px 10px; }
+.si-filters .si-pending { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+.si-pending input { accent-color: var(--si-accent); }
+.si-panel ul.si-warning { padding-inline-start: 2rem; }
+@media (max-width: 650px) {
+  .si-archive-list { display: grid; width: 100%; }
+  .si-filters > label { flex: 1 1 9rem; }
+}

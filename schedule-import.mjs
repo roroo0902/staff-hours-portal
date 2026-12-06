@@ -8,6 +8,19 @@ const supportedFiles = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf'
 };
 
+function fileError(files) {
+  if (files.length > 1) return '請一次選取一份班表。';
+  const file = files[0];
+  if (!file) return '';
+  const ext = /\.([^.]+)$/.exec(file.name)?.[1].toLowerCase();
+  const mime = file.type.toLowerCase();
+  if (!Object.hasOwn(supportedFiles, ext) ||
+      (mime && mime !== 'application/octet-stream' && mime !== supportedFiles[ext])) {
+    return '檔案格式不支援，請選擇 JPG、PNG 或 PDF。';
+  }
+  return file.size ? '' : '檔案沒有內容，請重新選擇。';
+}
+
 function node(tag, className, text) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -28,7 +41,29 @@ function currentMonth() {
   }).format(new Date());
 }
 
-export function createScheduleImport() {
+function table(rows, columns) {
+  const wrap = node('div', 'si-table-wrap');
+  const element = node('table', 'si-table');
+  const headings = element.createTHead().insertRow();
+  for (const label of columns) {
+    const th = node('th', '', label);
+    th.scope = 'col';
+    headings.append(th);
+  }
+  const body = element.createTBody();
+  for (const values of rows) {
+    const tr = body.insertRow();
+    values.forEach((value, index) => {
+      const td = tr.insertCell();
+      td.dataset.label = columns[index];
+      td.textContent = value;
+    });
+  }
+  wrap.append(element);
+  return wrap;
+}
+
+function createSampleImport(onExit) {
   const panel = node('section', 'si-panel');
   let month = currentMonth();
   let filename = '';
@@ -56,12 +91,7 @@ export function createScheduleImport() {
 
   function upload(moveFocus = true) {
     startStep(1, '上傳本月班表', moveFocus);
-    const monthLabel = node('label', 'si-month');
-    const monthInput = node('input');
-    monthInput.type = 'month';
-    monthInput.required = true;
-    monthInput.value = month;
-    monthLabel.append(node('span', '', '班表月份'), monthInput);
+    const {label:monthLabel, input:monthInput} = monthControl(month);
 
     const drop = node('label', 'si-drop');
     const input = node('input', 'si-file');
@@ -102,17 +132,12 @@ export function createScheduleImport() {
     }
     function selectFiles(files) {
       const [file] = files;
-      const extension = /\.([^.]+)$/.exec(file?.name ?? '')?.[1].toLowerCase();
-      const mime = file?.type.toLowerCase();
-      const valid = file && Object.hasOwn(supportedFiles, extension) &&
-        (!mime || mime === 'application/octet-stream' || mime === supportedFiles[extension]);
+      const error = fileError(files);
       filename = '';
       skipPending = false;
       // Only the display name is used. Release the File held by the picker immediately.
       input.value = '';
-      if (files.length > 1) return showSelection('請一次選取一份班表。');
-      if (file && !valid) return showSelection('檔案格式不支援，請選擇 JPG、PNG 或 PDF。');
-      if (file && !file.size) return showSelection('檔案沒有內容，請重新選擇。');
+      if (error) return showSelection(error);
       if (file) filename = file.name;
       showSelection();
     }
@@ -128,34 +153,12 @@ export function createScheduleImport() {
       selectFiles(Array.from(event.dataTransfer.files));
     });
     showSelection();
-    panel.append(monthLabel, drop, status, clear, folder, footer);
+    panel.append(monthLabel, drop, status, clear, folder, footer, button('返回班表上傳', 'si-secondary', onExit));
   }
 
   function sourceDescription() {
     return node('p', 'si-source',
       month + ' ｜ ' + (filename ? '已選檔案：' + filename + ' ｜ ' : '') + '資料來源：固定範例班表');
-  }
-
-  function table(rows, columns) {
-    const wrap = node('div', 'si-table-wrap');
-    const element = node('table', 'si-table');
-    const headings = element.createTHead().insertRow();
-    for (const label of columns) {
-      const th = node('th', '', label);
-      th.scope = 'col';
-      headings.append(th);
-    }
-    const body = element.createTBody();
-    for (const values of rows) {
-      const tr = body.insertRow();
-      values.forEach((value, index) => {
-        const td = tr.insertCell();
-        td.dataset.label = columns[index];
-        td.textContent = value;
-      });
-    }
-    wrap.append(element);
-    return wrap;
   }
 
   function review() {
@@ -223,4 +226,274 @@ export function createScheduleImport() {
 
   upload(false);
   return panel;
+}
+
+function fileMonth(name) {
+  const match = /(?:^|[^\d])(20\d{2})[-_. /年]?(1[0-2]|0?[1-9])(?:月|(?=[^\d]|$))/.exec(name);
+  return match ? match[1] + '-' + match[2].padStart(2, '0') : '';
+}
+
+function monthControl(value) {
+  const label = node('label', 'si-month');
+  const input = node('input');
+  input.type = 'month';
+  input.required = true;
+  input.value = value;
+  label.append(node('span', '', '班表月份'), input);
+  return {label, input};
+}
+
+function sourceLink(backup) {
+  const link = node('a', 'si-original', '開啟備份原檔');
+  const fallback = 'https://drive.google.com/open?id=' + encodeURIComponent(backup.id);
+  let url;
+  try { url = new URL(backup.webViewLink); } catch { /* Use the verified file ID. */ }
+  link.href = url?.origin === 'https://drive.google.com' ? url.href : fallback;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function reviewSteps(current) {
+  const steps = node('ol', 'si-steps si-review-steps');
+  steps.setAttribute('aria-label', '班表解析進度');
+  for (const [index, text] of ['選擇班表', '核對預覽'].entries()) {
+    const item = node('li');
+    if (current === index) item.setAttribute('aria-current', 'step');
+    const number = node('span', 'si-step-number', String(index + 1));
+    number.setAttribute('aria-hidden', 'true');
+    item.append(number, node('span', '', text));
+    steps.append(item);
+  }
+  return steps;
+}
+
+function resultView(panel, result, month, backup, back) {
+  const rows = result.rows;
+  const heading = node('h2', '', '班表核對預覽');
+  heading.tabIndex = -1;
+  const info = node('p', 'si-source', month + ' ｜ ' + backup.name + '　');
+  info.append(sourceLink(backup));
+  const pending = rows.filter(row => row.status !== '已辨識').length;
+  const summary = node('p', 'si-summary', '解析 ' + rows.length + ' 筆　待核對 ' + pending + ' 筆');
+  const controls = node('div', 'si-filters');
+  const nameLabel = node('label', '', '搜尋姓名或原文');
+  const search = node('input');
+  search.type = 'search';
+  nameLabel.append(search);
+  const dateLabel = node('label', '', '日期');
+  const date = node('select');
+  date.append(new Option('全部日期', ''));
+  for (const value of [...new Set(rows.map(row => row.date).filter(Boolean))].sort()) {
+    date.append(new Option(value, value));
+  }
+  dateLabel.append(date);
+  const pendingLabel = node('label', 'si-pending');
+  const check = node('input');
+  check.type = 'checkbox';
+  pendingLabel.append(check, '只看待核對');
+  controls.append(nameLabel, dateLabel, pendingLabel);
+  const list = node('div');
+  const pageStatus = node('span');
+  pageStatus.setAttribute('role', 'status');
+  let offset = 0;
+  const pageSize = 30;
+  const previous = button('上一頁', 'si-secondary', () => { offset -= pageSize; draw(); });
+  const next = button('下一頁', 'si-secondary', () => { offset += pageSize; draw(); });
+  const pages = node('div', 'si-actions');
+  pages.append(pageStatus, previous, next);
+  function draw() {
+    const term = search.value.trim().toLocaleLowerCase();
+    const selected = rows.filter(row =>
+      (!check.checked || row.status !== '已辨識') && (!date.value || row.date === date.value) &&
+      (!term || [row.name, row.raw].some(value => String(value ?? '').toLocaleLowerCase().includes(term))));
+    const slice = selected.slice(offset, offset + pageSize);
+    list.replaceChildren(slice.length
+      ? table(slice.map(row => [row.date || '待核對', row.shift || '待核對', row.name || '待核對',
+        row.raw || '—', row.page ? String(row.page) : '—', row.status || '待核對']),
+        ['日期', '班別', '姓名', '原文', '來源頁', '解析狀態'])
+      : node('p', 'si-note', rows.length ? '沒有符合條件的排班。' : '未取得可列出的排班，請對照備份原檔。'));
+    previous.disabled = offset === 0;
+    next.disabled = offset + pageSize >= selected.length;
+    previous.hidden = next.hidden = selected.length <= pageSize;
+    pageStatus.textContent = slice.length ? '顯示第 ' + (offset + 1) + '–' + (offset + slice.length) + ' 筆，共 ' + selected.length + ' 筆' : '';
+  }
+  for (const control of [search, date, check]) {
+    control.addEventListener(control === search ? 'input' : 'change', () => { offset = 0; draw(); });
+  }
+  const actions = node('div', 'si-actions');
+  actions.append(button('返回選擇班表', 'si-secondary', back));
+  panel.replaceChildren(heading, reviewSteps(1), info, summary);
+  if (backup.reused === true) panel.append(node('p', 'si-note', '與現有備份完全相同，已重用原檔。'));
+  if (result.warnings.length) {
+    const warnings = node('ul', 'si-warning');
+    for (const warning of result.warnings) warnings.append(node('li', '', warning));
+    panel.append(warnings);
+  }
+  panel.append(controls, list, pages, node('p', 'si-note', '本頁僅供核對。解析結果未登錄到出勤紀錄表。'), actions);
+  draw();
+  if (panel.isConnected) heading.focus({preventScroll: true});
+}
+
+export function createScheduleImport(services) {
+  const shell = node('div');
+  const panel = node('section', 'si-panel');
+  const heading = node('h2', '', '上傳本月班表');
+  heading.tabIndex = -1;
+  const header = node('div', 'si-heading');
+  header.append(heading, node('span', 'si-badge', '僅供核對'));
+  const {label:monthLabel, input:month} = monthControl(currentMonth());
+  const drop = node('label', 'si-drop');
+  const picker = node('input', 'si-file');
+  picker.type = 'file';
+  picker.accept = '.jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf';
+  picker.setAttribute('aria-label', '選擇班表圖片或 PDF');
+  const icon = node('span', 'si-file-icon', 'FILE');
+  icon.setAttribute('aria-hidden', 'true');
+  drop.append(picker, icon, node('strong', '', '選擇班表圖片或 PDF'), node('span', '', '或拖曳 JPG、PNG、PDF 檔案到這裡'));
+  const selection = node('p', 'si-source');
+  const status = node('p', 'si-status');
+  const folder = node('p', 'si-folder', '備份位置：診所自動排班系統－備份');
+  const archive = node('div', 'si-archive');
+  const archiveLabel = node('label', '', '備份檔案');
+  const archivePicker = node('select');
+  archiveLabel.append(archivePicker);
+  const archiveList = node('div', 'si-archive-list');
+  const browse = button('從備份選擇班表', 'si-secondary', () => run(async () => {
+    message('讀取備份資料夾…');
+    const items = await services.listBackups();
+    if (services.signal?.aborted) return;
+    const selected = archivePicker.value;
+    archivePicker.replaceChildren(new Option('請選擇班表', ''));
+    for (const item of items) archivePicker.append(new Option(item.name, item.id));
+    archivePicker.value = items.some(item => item.id === selected) ? selected : items.length === 1 ? items[0].id : '';
+    archiveList.hidden = !items.length;
+    if (archivePicker.value) useArchiveChoice();
+    message(items.length ? '找到 ' + items.length + ' 份備份班表。' : '備份資料夾內尚無圖片或 PDF。');
+  }));
+  const read = button('解析備份班表', 'si-primary', () => {
+    if (!validMonth() || !archivePicker.value) return;
+    run(async () => {
+      message('讀取備份原檔…');
+      const backup = await services.readBackup(archivePicker.value);
+      await parse(backup.file, backup);
+    });
+  });
+  archiveList.append(archiveLabel, read);
+  archive.append(browse, archiveList);
+  const footer = node('div', 'si-footer');
+  let file = null;
+  let uploaded = null;
+  let busy = false;
+  const upload = button('上傳備份並解析', 'si-primary', () => {
+    if (!validMonth() || !file) return;
+    run(async () => {
+      if (!uploaded) {
+        message('正在備份原檔至 Google Drive…');
+        uploaded = await services.backupFile(file);
+      }
+      await parse(file, uploaded);
+    });
+  });
+  const sample = button('範例測試', 'si-secondary', () => {
+    shell.replaceChildren(createSampleImport(() => entry(true)));
+    shell.querySelector('h2')?.focus({preventScroll:true});
+  });
+  const actions = node('div', 'si-actions');
+  actions.append(sample, upload);
+  footer.append(node('p', 'si-note', '新檔會先備份，再解析供核對。選擇既有備份可直接讀取原檔。'), actions);
+  const clear = button('清除選擇', 'si-secondary', () => select([]));
+
+  function message(text, error = false) {
+    status.setAttribute('role', error ? 'alert' : 'status');
+    status.textContent = text;
+    status.hidden = !text;
+  }
+  function validMonth() {
+    month.setCustomValidity(/^\d{4}-(0[1-9]|1[0-2])$/.test(month.value) ? '' : '請選擇有效的班表月份。');
+    return month.reportValidity();
+  }
+  function refreshControls() {
+    for (const el of [picker, month, archivePicker, sample, clear]) el.disabled = busy;
+    browse.disabled = busy || !services;
+    read.disabled = busy || !archivePicker.value;
+    upload.disabled = busy || !services || !file;
+    upload.textContent = uploaded ? '重新解析已備份班表' : '上傳備份並解析';
+    clear.hidden = !file;
+    panel.setAttribute('aria-busy', String(busy));
+  }
+  async function run(action) {
+    if (busy || !services || services.signal?.aborted) return;
+    busy = true;
+    refreshControls();
+    try { await action(); }
+    catch (error) {
+      if (services.signal?.aborted) return;
+      message(error?.message || '班表處理未完成，請重新選擇檔案。', true);
+      if (uploaded) status.append('　', sourceLink(uploaded));
+    } finally {
+      busy = false;
+      refreshControls();
+    }
+  }
+  async function parse(source, backup) {
+    if (services.signal?.aborted) return;
+    message('已取得備份原檔，正在解析…');
+    const {parseSchedule} = await import('./schedule-parser.mjs');
+    if (services.signal?.aborted) return;
+    const result = await parseSchedule(source, {
+      month: month.value, names: services.names, signal: services.signal,
+      onProgress: text => { if (!services.signal?.aborted) message(text); }
+    });
+    if (!services.signal?.aborted) resultView(panel, result, month.value, backup, () => entry(true));
+  }
+  function useArchiveChoice() {
+    if (archivePicker.value) {
+      file = uploaded = null;
+      selection.textContent = '';
+      const inferred = fileMonth(archivePicker.selectedOptions[0].textContent);
+      if (inferred) month.value = inferred;
+    }
+    message('');
+    refreshControls();
+  }
+  function select(files) {
+    if (busy) return;
+    file = uploaded = null;
+    picker.value = '';
+    archivePicker.value = '';
+    selection.textContent = '';
+    const picked = files[0];
+    const error = fileError(files);
+    if (error) message(error, true);
+    else {
+      file = picked || null;
+      message('');
+      if (file) {
+        selection.textContent = '已選取：' + file.name;
+        const inferred = fileMonth(file.name);
+        if (inferred) month.value = inferred;
+      }
+    }
+    refreshControls();
+  }
+  archivePicker.addEventListener('change', useArchiveChoice);
+  picker.addEventListener('change', () => select(Array.from(picker.files)));
+  drop.addEventListener('dragover', event => { event.preventDefault(); if (!busy) drop.classList.add('is-dragover'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('is-dragover'));
+  drop.addEventListener('drop', event => {
+    event.preventDefault();
+    drop.classList.remove('is-dragover');
+    select(Array.from(event.dataTransfer.files));
+  });
+  function entry(focus) {
+    shell.replaceChildren(panel);
+    panel.replaceChildren(header, reviewSteps(0), monthLabel, drop, selection, clear, folder, archive, footer, status);
+    message('');
+    refreshControls();
+    if (focus && panel.isConnected) heading.focus({preventScroll:true});
+  }
+  archiveList.hidden = true;
+  entry(false);
+  return shell;
 }

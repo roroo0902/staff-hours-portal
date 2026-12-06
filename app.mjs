@@ -1,7 +1,8 @@
 import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
-import { config } from './portal-config.mjs?v=manager-reader-2';
+import { config } from './portal-config.mjs?v=manager-reader-2&schedule=1';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=weekly-review-2&schedule=1';
+import { renderDashboard } from './hours-dashboard.mjs?v=weekly-review-2&schedule=2';
+import { createScheduleDrive } from './schedule-drive.mjs?v=1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=daily-attendance-1';
 
 const notice = document.getElementById('notice');
@@ -84,12 +85,16 @@ async function readReport() {
       signOut('登入已到期，請重新登入。');
       return;
     }
-    renderDashboard(report, data, () => {
+    const isActive = () => {
       if (attempt !== generation || report.hidden) return false;
       if (!expired()) return true;
       signOut('登入已到期，請重新登入。');
       return false;
-    });
+    };
+    const schedule = data.role === 'admin'
+      ? createScheduleDrive({clientId:config.clientId, folderFingerprint:config.scheduleFolderFingerprint,
+        portalToken:accessToken, isActive, signal:request.signal}) : null;
+    renderDashboard(report, data, isActive, schedule);
     report.hidden = false;
     document.body.classList.add('has-report');
     const profileName = data.role === 'admin' ? '管理者' : data.rows[0].name;

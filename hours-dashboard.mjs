@@ -1,5 +1,5 @@
 import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-guide-1';
-import { createScheduleImport } from './schedule-import.mjs?v=1';
+import { createScheduleImport } from './schedule-import.mjs?v=2';
 import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
@@ -564,7 +564,7 @@ function personalLeave(leave, on, openHistory) {
   return card;
 }
 
-export function renderDashboard(host, data, isActive) {
+export function renderDashboard(host, data, isActive, schedule) {
   if (!data || !Array.isArray(data.rows) || !data.rows.length ||
       !['employee', 'admin'].includes(data.role) || (data.role === 'employee' && data.rows.length !== 1)) {
     throw new Error('REPORT_FORMAT');
@@ -631,7 +631,7 @@ export function renderDashboard(host, data, isActive) {
       overview();
     });
     if (overviewMode === 'schedule') {
-      scheduleImport ??= createScheduleImport();
+      scheduleImport ??= createScheduleImport({...schedule, names:data.rows.map(row => row.name)});
       page.replaceChildren(nav, scheduleImport);
       return;
     }

@@ -153,6 +153,7 @@ async function main(browser, role, width) {
       await upload.click();
       assert.equal(await upload.getAttribute('aria-pressed'), 'true');
       const panel = report.locator('.si-panel');
+      await panel.getByRole('button', {name:'範例測試', exact:true}).click();
       const picker = panel.locator('input[type=file]');
       const initialReads = apiReads.filter(url => !url.includes('spaces=appDataFolder'));
       const png = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);

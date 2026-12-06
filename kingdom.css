@@ -306,7 +306,7 @@
   color: #20354a;
 }
 .kingdom.has-report .portal { width: min(1024px, calc(100% - 32px)); margin: 16px auto 26px; }
-.has-report .level-banner {
+.has-report:not(:has(#profile-card:not([hidden]))) .level-banner {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -864,7 +864,7 @@ button.mh-row[aria-pressed="true"]{background:#e6f2eb;box-shadow:inset 3px 0 #38
 .profile-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px; }
 #profile-save { background: #206444; color: white; }
 @media screen {
-  .kingdom.has-report:has(#profile-card:not([hidden])) .level-banner { clip-path: none; height: auto; min-height: 0; aspect-ratio: auto; padding: 14px 24px 20px; }
+  .kingdom.has-report:has(#profile-card:not([hidden])) .level-banner { min-height: 0; aspect-ratio: auto; padding: 14px 24px 20px; }
   .has-report:has(#profile-card:not([hidden])) .level-heading h1 { font-size: clamp(1.7rem,4vw,2.65rem); }
 }
 @media screen and (max-width: 650px) {

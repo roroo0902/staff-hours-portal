@@ -410,20 +410,56 @@ function monthlyCard(row, overtime, stage) {
   return pair;
 }
 
-function dailyAttendance(row, data) {
+const shiftNames = ['早診', '午診', '晚診'];
+
+function missingDailyMessage(data) {
+  return data.dailyStatus === 'unavailable'
+    ? '每日明細讀取失敗，請重新整理。' : '本核對期間的每日明細尚未同步完整。';
+}
+
+function punchedDuration(shifts) {
+  let seconds = 0;
+  let recorded = false;
+  for (const [start, end] of shifts) {
+    if (!start && !end) continue;
+    if (!start || !end) return '單邊打卡待核對';
+    const values = [start, end].map(value => {
+      const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
+      return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] || 0) : NaN;
+    });
+    const elapsed = values[1] - values[0];
+    if (!Number.isFinite(elapsed) || elapsed < 0) return '時間待核對';
+    recorded = true;
+    seconds += elapsed;
+  }
+  return recorded ? clockDuration(seconds) : '—';
+}
+
+function hasPremium(value) {
+  const text = String(value ?? '').trim().replace(/\s+/g, '');
+  return !!text && !/^(?:0+(?:\.0+)?|0+:00(?::00)?|(?:0+(?:小時|時|分鐘|分|秒))+)$/.test(text);
+}
+
+function dailyAttendance(row, data, premiumOnly = false) {
   const section = node('section', null, 'daily-attendance');
   const title = node('div', null, 'daily-heading');
   const month = /^(\d{4})\/(\d{2})/.exec(data.period);
-  title.append(node('h3', '每日出勤明細'), node('span', row.name + (month ? '｜' + (Number(month[1])-1911) + ' 年 ' + Number(month[2]) + ' 月' : '')));
+  const caption = premiumOnly ? '逐日加成明細' : '每日出勤明細';
+  title.append(node('h3', caption), node('span', row.name + (month ? '｜' + (Number(month[1])-1911) + ' 年 ' + Number(month[2]) + ' 月' : '')));
   section.append(title);
   if (!row.dailyAttendance?.length) {
-    const message = data.dailyStatus === 'unavailable' ? '每日明細讀取失敗，請重新整理。' : '本核對期間的每日明細尚未同步完整。';
-    section.append(node('p', message));
+    section.append(node('p', missingDailyMessage(data)));
     return section;
   }
-  const labels = ['日期','出勤項目','早診','午診','晚診','總時數','加成給付時數','假別時數'];
+  const days = premiumOnly ? row.dailyAttendance.filter(day => hasPremium(day.premium)) : row.dailyAttendance;
+  if (!days.length) {
+    section.append(node('p', row.premium > 0 ? '月報有加成，逐日明細未列出，請核對來源。' : '本期逐日明細沒有加成紀錄。'));
+    return section;
+  }
+  const labels = premiumOnly ? ['日期','出勤項目','實際打卡時間','加成給付時數','假別時數']
+    : ['日期','出勤項目',...shiftNames,'總時數','加成給付時數','假別時數'];
   const table = node('table', null, 'daily-table');
-  table.setAttribute('aria-label', '每日出勤明細');
+  table.setAttribute('aria-label', caption);
   const head = table.createTHead().insertRow();
   for (const label of labels) {
     const th = node('th', label);
@@ -431,23 +467,26 @@ function dailyAttendance(row, data) {
     head.append(th);
   }
   const body = table.createTBody();
-  for (const day of row.dailyAttendance) {
+  for (const day of days) {
     const tr = body.insertRow();
+    tr.dataset.date = day.date;
     const weekday = new Date(day.date.replaceAll('/', '-') + 'T00:00:00Z').getUTCDay();
     const date = node('th', day.date.slice(5) + '（' + '日一二三四五六'[weekday] + '）');
     date.scope = 'row';
     tr.append(date);
-    const shifts = day.shifts.map(([a,b]) => (a || b) ? (a || '缺上班') + '–' + (b || '缺下班') : '');
-    [day.kind, ...shifts, day.hours, day.premium, day.leave].forEach((value, index) => {
+    const times = premiumOnly ? [punchedDuration(day.shifts)] : [
+      ...day.shifts.map(([a,b]) => (a || b) ? (a || '缺上班') + '–' + (b || '缺下班') : ''), day.hours
+    ];
+    [day.kind, ...times, day.premium, day.leave].forEach((value, index) => {
       const cell = tr.insertCell();
       cell.dataset.label = labels[index+1];
-      if (!value) cell.className = 'daily-empty';
+      if (value == null || value === '') cell.className = 'daily-empty';
       if (index === 0 && value) {
         const badge = node('span', value, 'daily-kind');
         badge.dataset.kind = value;
         cell.append(badge);
       } else {
-        cell.textContent = value || '—';
+        cell.textContent = cell.className === 'daily-empty' ? '—' : value;
       }
     });
   }
@@ -523,6 +562,7 @@ export function renderDashboard(host, data, isActive) {
   const admin = data.role === 'admin';
   data = { ...data, rows: data.rows.map(row => withMonthlyLeave(row, data.period)) };
   let overviewMode = 'hours';
+  let reviewOnly = false;
   const leaveFilters = {name: '', category: ''};
   const weeks = reportWeeks(data);
   let selected = weeks.filter(week => !week.future && !week.missing).at(-1)?.number ?? null;
@@ -583,12 +623,66 @@ export function renderDashboard(host, data, isActive) {
       ? leaveOverviewView(data, leaveFilters, on, openPerson) : hoursOverview());
   }
 
+  function reviewList() {
+    const section = node('section', null, 'review-list');
+    section.append(node('h3', '本期待核對'));
+    let count = 0;
+    for (const row of data.rows) {
+      const items = [];
+      function add(label, date, shift) {
+        const link = button(label, 'review-item');
+        on(link, 'click', () => {
+          personal(row, selected);
+          const details = page.querySelector('.month-details');
+          details.open = true;
+          const target = date ? details.querySelector('tr[data-date="' + date + '"] td[data-label="' + shift + '"]') : details.querySelector('summary');
+          target.classList.add('review-target');
+          target.tabIndex = -1;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'center'});
+        });
+        items.push(link);
+      }
+      for (const day of row.dailyAttendance ?? []) {
+        day.shifts.forEach(([start, end], index) => {
+          if (Boolean(start) === Boolean(end)) return;
+          const shift = shiftNames[index];
+          add(shortDate(day.date) + ' ' + shift + (start ? '缺下班卡' : '缺上班卡'), day.date, shift);
+        });
+      }
+      if (!row.dailyAttendance?.length) add(missingDailyMessage(data));
+      if (!items.length && (row.hoursUnderReview || /待核對/.test(row.status))) add(row.status?.includes('待核對') ? row.status : '月報工時待核對');
+      if (!items.length) continue;
+      const group = node('div', null, 'review-person');
+      group.append(node('strong', row.name), ...items);
+      section.append(group);
+      count++;
+    }
+    if (!count) section.append(node('p', '本期沒有單邊打卡或月報待核對項目。'));
+    return section;
+  }
+
   function hoursOverview() {
     const content = node('div', null, 'dashboard-body');
     const head = node('div', null, 'overview-head');
     const title = node('div');
     title.append(node('h2', '全員工時總覽'), node('p', stamp(data), 'period-meta'));
     head.append(title);
+    const filter = node('label', null, 'review-filter');
+    const check = node('input');
+    check.type = 'checkbox';
+    check.checked = reviewOnly;
+    filter.append(check, '只看待核對');
+    head.append(filter);
+    on(check, 'change', () => {
+      reviewOnly = check.checked;
+      overview();
+      page.querySelector('.review-filter input').focus({preventScroll:true});
+    });
+    if (reviewOnly) {
+      content.append(head, reviewList());
+      return content;
+    }
     const wrap = node('div', null, 'overview-table-wrap');
     function updateTable() {
       const week = weeks.find(item => item.number === selected);
@@ -719,11 +813,23 @@ export function renderDashboard(host, data, isActive) {
     }
     if (weeks.length) card.append(route, detail);
     else card.append(node('p','目前沒有每週明細。','note'));
+    const premiumPanel = node('div', null, 'premium-panel');
+    premiumPanel.id = 'premium-details';
+    premiumPanel.hidden = true;
     function overtimeButton() {
       const control = button('', 'overtime-button');
-      control.setAttribute('aria-label','加班（播放金幣花灑與問號動畫）');
+      control.setAttribute('aria-label','加班：展開或收合逐日加成明細');
+      control.setAttribute('aria-controls', premiumPanel.id);
+      control.setAttribute('aria-expanded', 'false');
       control.append(image(game + 'coin.png'), document.createTextNode('加班'));
-      on(control, 'click', () => playOvertime(stage));
+      on(control, 'click', () => {
+        premiumPanel.hidden = !premiumPanel.hidden;
+        control.setAttribute('aria-expanded', String(!premiumPanel.hidden));
+        if (premiumPanel.hidden) return;
+        if (!premiumPanel.childElementCount) premiumPanel.append(dailyAttendance(row, data, true));
+        void playOvertime(stage);
+        premiumPanel.scrollIntoView({block:'nearest'});
+      });
       return control;
     }
     const disclosures = node('div', null, 'work-disclosures');
@@ -731,7 +837,7 @@ export function renderDashboard(host, data, isActive) {
       overviewMode='leave';
       openPerson(row);
     }));
-    body.append(attendanceCard(row.attendance), monthlyCard(row, overtimeButton(), stage), disclosures, card);
+    body.append(attendanceCard(row.attendance), monthlyCard(row, overtimeButton(), stage), premiumPanel, disclosures, card);
     page.append(cover, body);
   }
 

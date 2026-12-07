@@ -1,0 +1,20 @@
+name: Verify hours sorting on desktop and phones
+on:
+  push:
+    branches: [verify/hours-sort-devices]
+permissions:
+  contents: read
+jobs:
+  browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.57.0
+      - run: npx playwright install --with-deps chromium webkit
+      - run: node tests/hours-sort-browser.mjs

@@ -504,8 +504,14 @@
 .hours-dashboard .overview-table thead th { text-align: center; background: #edf3f2; font-size: .84rem; font-weight: 700; }
 .hours-dashboard .overview-table thead tr + tr th { background: #f5f8f5; color: #435d67; font-weight: 550; }
 .hours-dashboard .hours-roster thead tr + tr th { padding: 0; }
-.hours-dashboard .hours-sort { width: 100%; min-height: 40px; padding: 4px 6px; border: 0; border-radius: 3px; background: transparent; }
-.hours-dashboard .hours-sort:hover, .hours-dashboard th[aria-sort] .hours-sort { background: #e1eee8; color: #195946; }
+.hours-dashboard .hours-sort { width: 100%; min-height: 40px; padding: 4px 6px; border: 0; border-radius: 3px; background: transparent; touch-action: manipulation; }
+.hours-dashboard th[aria-sort] .hours-sort { background: #e1eee8; color: #195946; }
+@media (hover: hover) and (pointer: fine) {
+  .hours-dashboard .hours-sort:hover { background: #e1eee8; color: #195946; }
+}
+@media (any-pointer: coarse) {
+  .hours-dashboard .hours-sort { min-height: 48px; }
+}
 .hours-dashboard .hours-sort:focus-visible { outline-offset: -3px; }
 .hours-sort .sort-period { display: none; }
 .hours-dashboard .overview-table thead th[rowspan], .hours-dashboard .leave-table tbody td:last-child { text-align: center; }
@@ -561,8 +567,8 @@
 @media (max-width: 840px) {
   .hours-roster thead { display: block; position: static; width: auto; height: auto; clip-path: none; margin-bottom: 9px; }
   .hours-roster thead tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .hours-roster thead tr + tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-  .hours-dashboard .hours-sort { min-height: 44px; border: 1px solid var(--dashboard-line); white-space: normal; }
+  .hours-roster thead tr + tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .hours-dashboard .hours-sort { min-height: 48px; border: 1px solid var(--dashboard-line); white-space: normal; }
   .hours-sort .sort-period { display: block; font-size: .76rem; }
   .hours-dashboard .overview-table-wrap { overflow: visible; background: none; border: 0; }
   .hours-dashboard .overview-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 9px; overflow: hidden; border: 1px solid var(--dashboard-line); border-radius: 8px; background: #fff; }

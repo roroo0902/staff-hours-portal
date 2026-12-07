@@ -717,11 +717,13 @@ export function renderDashboard(host, data, isActive, schedule) {
     function updateTable(focusSort = false) {
       const week = weeks.find(item => item.number === selected);
       const table = node('table', null, 'overview-table hours-roster');
-      table.setAttribute('aria-label', '全員月累計及所選週工時');
+      table.setAttribute('aria-label', week ? '全員月累計及所選週工時' : '全員整月工時統計');
       const header = table.createTHead();
       const group = header.insertRow();
       const units = header.insertRow();
-      for (const [groupLabel, grouped] of [['姓名', false], ['本月累計', true], [week ? '第 ' + week.number + ' 週' : '單週', true]]) {
+      const groups = [['姓名', false], ['本月累計', true]];
+      if (week) groups.push(['第 ' + week.number + ' 週', true]);
+      for (const [groupLabel, grouped] of groups) {
         const th = node('th', groupLabel);
         if (grouped) {
           th.colSpan = 2; th.scope = 'colgroup';
@@ -756,7 +758,9 @@ export function renderDashboard(host, data, isActive, schedule) {
         const durations = [];
         line.append(staffCell(row));
         const weekly = row.weeks?.find(item => item.week === selected);
-        for (const [prefix, entry] of [['本月', row], ['本週', weekly]]) {
+        const periods = [['本月', row]];
+        if (week) periods.push(['本週', weekly]);
+        for (const [prefix, entry] of periods) {
           const absent = !entry && week?.future ? '未到期' : '—';
           const sum = hasTimeComponents(entry) ? overviewDuration(entry.totalSeconds, entry.totalHours) : null;
           const totalCell = durationCell(sum, prefix + '打卡＋加成合計', 'total-cell', absent);
@@ -784,15 +788,22 @@ export function renderDashboard(host, data, isActive, schedule) {
       wrap.replaceChildren(table);
       if (focusSort) units.cells[sortColumn].querySelector('button').focus({preventScroll:true});
     }
-    if (weeks.length) {
-      const label = node('label', '查看週次', 'period-control');
+    {
+      const label = node('label', '查看期間', 'period-control');
       const select = node('select');
+      const month = node('option', '整月統計　' + data.period);
+      month.value = 'month';
+      select.append(month);
       for (const week of weeks) {
         const option = node('option', weekHeading(week) + (week.future ? '（未到期）' : ''));
         option.value = String(week.number); select.append(option);
       }
-      select.value = String(selected);
-      on(select, 'change', () => { selected = Number(select.value); updateTable(); });
+      select.value = selected === null ? 'month' : String(selected);
+      on(select, 'change', () => {
+        selected = select.value === 'month' ? null : Number(select.value);
+        if (selected === null && sortColumn >= 2) sortColumn -= 2;
+        updateTable();
+      });
       label.append(select); head.append(label);
     }
     updateTable();

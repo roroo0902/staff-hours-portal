@@ -574,6 +574,8 @@ export function renderDashboard(host, data, isActive, schedule) {
   let overviewMode = 'hours';
   let scheduleImport;
   let reviewOnly = false;
+  let sortColumn = null;
+  let sortAscending = true;
   const leaveFilters = {name: '', category: ''};
   const weeks = reportWeeks(data);
   let selected = weeks.filter(week => !week.future && !week.missing).at(-1)?.number ?? null;
@@ -712,26 +714,46 @@ export function renderDashboard(host, data, isActive, schedule) {
       return content;
     }
     const wrap = node('div', null, 'overview-table-wrap');
-    function updateTable() {
+    function updateTable(focusSort = false) {
       const week = weeks.find(item => item.number === selected);
-      const table = node('table', null, 'overview-table');
+      const table = node('table', null, 'overview-table hours-roster');
       table.setAttribute('aria-label', '全員月累計及所選週工時');
       const header = table.createTHead();
       const group = header.insertRow();
       const units = header.insertRow();
-      for (const [label, grouped] of [['姓名', false], ['本月累計', true], [week ? '第 ' + week.number + ' 週' : '單週', true]]) {
-        const th = node('th', label);
+      for (const [groupLabel, grouped] of [['姓名', false], ['本月累計', true], [week ? '第 ' + week.number + ' 週' : '單週', true]]) {
+        const th = node('th', groupLabel);
         if (grouped) {
           th.colSpan = 2; th.scope = 'colgroup';
           for (const label of ['打卡＋加成合計', '排班缺口']) {
-            const metric = node('th', label); metric.scope = 'col'; units.append(metric);
+            const column = units.cells.length;
+            const active = column === sortColumn;
+            const metric = node('th');
+            metric.scope = 'col';
+            if (active) metric.setAttribute('aria-sort', sortAscending ? 'ascending' : 'descending');
+            const control = button(null, 'hours-sort');
+            const action = active && sortAscending ? '由大到小' : '由小到大';
+            control.setAttribute('aria-label', groupLabel + ' ' + label + '，' + action + '排序');
+            control.title = action + '排序';
+            const arrow = node('span', active ? (sortAscending ? '↑' : '↓') : '↕');
+            arrow.setAttribute('aria-hidden', 'true');
+            control.append(node('span', groupLabel, 'sort-period'), label, ' ', arrow);
+            on(control, 'click', () => {
+              sortAscending = column !== sortColumn || !sortAscending;
+              sortColumn = column;
+              updateTable(true);
+            });
+            metric.append(control);
+            units.append(metric);
           }
         } else { th.rowSpan = 2; th.scope = 'col'; }
         group.append(th);
       }
       const body = table.createTBody();
+      const rows = [];
       for (const row of data.rows) {
-        const line = body.insertRow();
+        const line = node('tr');
+        const durations = [];
         line.append(staffCell(row));
         const weekly = row.weeks?.find(item => item.week === selected);
         for (const [prefix, entry] of [['本月', row], ['本週', weekly]]) {
@@ -745,9 +767,22 @@ export function renderDashboard(host, data, isActive, schedule) {
           if (pendingWeek && gapTime) gap.append(node('br'), node('small', '週差額待核對'));
           if (entry?.gap?.hours > 0) gap.classList.add('has-gap');
           line.append(totalCell, gap);
+          durations.push(sum, gapTime);
         }
+        const value = durations[sortColumn];
+        rows.push({ line, minutes: value ? value.hours * 60 + value.minutes : null });
       }
+      if (sortColumn !== null) {
+        rows.sort((a, b) => {
+          if (a.minutes === b.minutes) return 0;
+          if (a.minutes === null) return 1;
+          if (b.minutes === null) return -1;
+          return sortAscending ? a.minutes - b.minutes : b.minutes - a.minutes;
+        });
+      }
+      for (const row of rows) body.append(row.line);
       wrap.replaceChildren(table);
+      if (focusSort) units.cells[sortColumn].querySelector('button').focus({preventScroll:true});
     }
     if (weeks.length) {
       const label = node('label', '查看週次', 'period-control');

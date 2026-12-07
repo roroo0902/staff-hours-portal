@@ -1,7 +1,7 @@
 import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
 import { config } from './portal-config.mjs?v=manager-reader-2&schedule=1';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=weekly-review-2&schedule=2';
+import { renderDashboard } from './hours-dashboard.mjs?v=hours-sort-1&schedule=2';
 import { createScheduleDrive } from './schedule-drive.mjs?v=1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=daily-attendance-1';
 

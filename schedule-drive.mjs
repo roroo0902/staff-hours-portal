@@ -121,6 +121,20 @@ export function createScheduleDrive({clientId,folderFingerprint,portalToken,isAc
       .filter(item => validMember(item,folderId));
   }
 
+  async function listBackups() {
+    const items = await members(await folder());
+    items.sort((a,b) => (Date.parse(b.modifiedTime) || 0) - (Date.parse(a.modifiedTime) || 0)
+      || a.id.localeCompare(b.id, 'en'));
+    const seen = new Set();
+    return items.filter(item => {
+      if (!/^[a-f0-9]{64}$/.test(item.sha256Checksum || '')) return true;
+      const key = JSON.stringify([item.name,item.mimeType,item.sha256Checksum]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map(asBackup);
+  }
+
   async function metadata(id, folderId, token=portalToken) {
     if (!validId(id)) throw Error('備份檔案識別碼無效。');
     const item = await (await request(token, drive+'/files/'+id+'?fields='+fileFields)).json();
@@ -209,5 +223,5 @@ export function createScheduleDrive({clientId,folderFingerprint,portalToken,isAc
   }
 
   signal.addEventListener('abort', () => {grant=null;pendingIds.clear();}, {once:true});
-  return {signal, listBackups:async () => (await members(await folder())).map(asBackup), readBackup, backupFile};
+  return {signal, listBackups, readBackup, backupFile};
 }

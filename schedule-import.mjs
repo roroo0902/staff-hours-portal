@@ -233,6 +233,44 @@ function fileMonth(name) {
   return match ? match[1] + '-' + match[2].padStart(2, '0') : '';
 }
 
+const taipeiDateTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
+
+function backupTime(backup) {
+  const time = Date.parse(backup.modifiedTime);
+  return Number.isFinite(time) ? taipeiDateTime.format(time).replaceAll('-', '/') : '';
+}
+
+function archiveChoices(items) {
+  const groups = new Map();
+  const choices = new Map();
+  for (const item of items) {
+    const time = backupTime(item);
+    const key = JSON.stringify([item.name, time]);
+    if (!groups.has(key)) groups.set(key, []);
+    const choice = {...item, time, version: ''};
+    groups.get(key).push(choice);
+    choices.set(item.id, choice);
+  }
+  for (const group of groups.values()) {
+    if (group.length === 1) continue;
+    const tails = group.map(item => item.id.slice(-6));
+    for (const [index, item] of group.entries()) {
+      const tail = tails[index];
+      item.version = tails.indexOf(tail) === tails.lastIndexOf(tail) ? tail : item.id;
+    }
+  }
+  return choices;
+}
+
+function backupDescription(backup) {
+  const time = backupTime(backup);
+  return [backup.name, time ? time + '（台灣時間）' : '修改時間不明',
+    backup.version && '識別碼 ' + backup.version].filter(Boolean).join(' ｜ ');
+}
+
 function monthControl(value) {
   const label = node('label', 'si-month');
   const input = node('input');
@@ -272,7 +310,7 @@ function resultView(panel, result, month, backup, back) {
   const rows = result.rows;
   const heading = node('h2', '', '班表核對預覽');
   heading.tabIndex = -1;
-  const info = node('p', 'si-source', month + ' ｜ ' + backup.name + '　');
+  const info = node('p', 'si-source', month + ' ｜ ' + backupDescription(backup) + '　');
   info.append(sourceLink(backup));
   const pending = rows.filter(row => row.status !== '已辨識').length;
   const summary = node('p', 'si-summary', '解析 ' + rows.length + ' 筆　待核對 ' + pending + ' 筆');
@@ -355,32 +393,41 @@ export function createScheduleImport(services) {
   const status = node('p', 'si-status');
   const folder = node('p', 'si-folder', '備份位置：診所自動排班系統－備份');
   const archive = node('div', 'si-archive');
-  const archiveLabel = node('label', '', '備份檔案');
+  const archiveLabel = node('label', '', '備份檔案（台灣時間）');
   const archivePicker = node('select');
   archiveLabel.append(archivePicker);
   const archiveList = node('div', 'si-archive-list');
+  const archiveSelection = node('p', 'si-source');
+  let choices = new Map();
   const browse = button('從備份選擇班表', 'si-secondary', () => run(async () => {
     message('讀取備份資料夾…');
     const items = await services.listBackups();
     if (services.signal?.aborted) return;
     const selected = archivePicker.value;
+    const oldName = choices.get(selected)?.name;
+    choices = archiveChoices(items);
     archivePicker.replaceChildren(new Option('請選擇班表', ''));
-    for (const item of items) archivePicker.append(new Option(item.name, item.id));
-    archivePicker.value = items.some(item => item.id === selected) ? selected : items.length === 1 ? items[0].id : '';
-    archiveList.hidden = !items.length;
-    if (archivePicker.value) useArchiveChoice();
-    message(items.length ? '找到 ' + items.length + ' 份備份班表。' : '備份資料夾內尚無圖片或 PDF。');
+    for (const item of choices.values()) {
+      const label = [item.version && '識別碼 ' + item.version, item.time || '修改時間不明', item.name]
+        .filter(Boolean).join(' ｜ ');
+      archivePicker.append(new Option(label, item.id));
+    }
+    archivePicker.value = choices.has(selected) ? selected : choices.size === 1 ? choices.keys().next().value : '';
+    archiveList.hidden = !choices.size;
+    useArchiveChoice(archivePicker.value !== selected || choices.get(selected)?.name !== oldName);
+    message(choices.size ? '找到 ' + choices.size + ' 份備份班表。' : '備份資料夾內尚無圖片或 PDF。');
   }));
   const read = button('解析備份班表', 'si-primary', () => {
-    if (!validMonth() || !archivePicker.value) return;
+    const choice = choices.get(archivePicker.value);
+    if (!choice || !validMonth()) return;
     run(async () => {
       message('讀取備份原檔…');
-      const backup = await services.readBackup(archivePicker.value);
-      await parse(backup.file, backup);
+      const backup = await services.readBackup(choice.id);
+      await parse(backup.file, {...backup, version: choice.version});
     });
   });
   archiveList.append(archiveLabel, read);
-  archive.append(browse, archiveList);
+  archive.append(browse, archiveList, archiveSelection);
   const footer = node('div', 'si-footer');
   let file = null;
   let uploaded = null;
@@ -420,6 +467,9 @@ export function createScheduleImport(services) {
     upload.disabled = busy || !services || !file;
     upload.textContent = uploaded ? '重新解析已備份班表' : '上傳備份並解析';
     clear.hidden = !file;
+    const choice = choices.get(archivePicker.value);
+    archiveSelection.hidden = !choice;
+    archiveSelection.textContent = choice ? backupDescription(choice) : '';
     panel.setAttribute('aria-busy', String(busy));
   }
   async function run(action) {
@@ -439,7 +489,7 @@ export function createScheduleImport(services) {
   async function parse(source, backup) {
     if (services.signal?.aborted) return;
     message('已取得備份原檔，正在解析…');
-    const {parseSchedule} = await import('./schedule-parser.mjs');
+    const {parseSchedule} = await import('./schedule-parser.mjs?v=review-fixes-1');
     if (services.signal?.aborted) return;
     const result = await parseSchedule(source, {
       month: month.value, names: services.names, signal: services.signal,
@@ -447,12 +497,15 @@ export function createScheduleImport(services) {
     });
     if (!services.signal?.aborted) resultView(panel, result, month.value, backup, () => entry(true));
   }
-  function useArchiveChoice() {
-    if (archivePicker.value) {
+  function useArchiveChoice(inferMonth) {
+    const choice = choices.get(archivePicker.value);
+    if (choice) {
       file = uploaded = null;
       selection.textContent = '';
-      const inferred = fileMonth(archivePicker.selectedOptions[0].textContent);
-      if (inferred) month.value = inferred;
+      if (inferMonth) {
+        const inferred = fileMonth(choice.name);
+        if (inferred) month.value = inferred;
+      }
     }
     message('');
     refreshControls();
@@ -477,7 +530,7 @@ export function createScheduleImport(services) {
     }
     refreshControls();
   }
-  archivePicker.addEventListener('change', useArchiveChoice);
+  archivePicker.addEventListener('change', () => useArchiveChoice(true));
   picker.addEventListener('change', () => select(Array.from(picker.files)));
   drop.addEventListener('dragover', event => { event.preventDefault(); if (!busy) drop.classList.add('is-dragover'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('is-dragover'));

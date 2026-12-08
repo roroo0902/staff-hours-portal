@@ -56,7 +56,13 @@ for (const [name, engine, options] of cases) {
     if (touch) sizes.push({width: options.viewport.height, height: options.viewport.width});
     for (const size of sizes) {
       await page.setViewportSize(size);
-      await page.locator('.period-control select').selectOption('2');
+      const period = page.getByRole('combobox', {name:'查看期間'});
+      await period.selectOption('month');
+      assert.equal(await buttons.count(), 2);
+      await roster.getByRole('button', {name:'查看A的個人工時'}).click();
+      await page.getByRole('button', {name:'‹ 全員總覽'}).click();
+      assert.equal(await period.inputValue(), 'month');
+      await period.selectOption('2');
       assert.equal(await buttons.count(), 4);
       const boxes = [];
       for (let i = 0; i < 4; i++) {
@@ -64,9 +70,9 @@ for (const [name, engine, options] of cases) {
         const box = await control.boundingBox();
         assert.ok(box && box.x >= 0 && box.x + box.width <= size.width + 1, name + ' button fits');
         assert.ok(box.width >= 48 && box.height >= (touch ? 48 : 40), name + ' target size');
-        const period = control.locator('.sort-period');
-        assert.equal(await period.isVisible(), size.width <= 840);
-        assert.equal(await period.textContent(), i < 2 ? '本月累計' : '第 2 週');
+        const group = control.locator('.sort-period');
+        assert.equal(await group.isVisible(), size.width <= 840);
+        assert.equal(await group.textContent(), i < 2 ? '本月累計' : '第 2 週');
         boxes.push(box);
       }
       if (size.width <= 840) {
@@ -87,7 +93,7 @@ for (const [name, engine, options] of cases) {
             await control.textContent());
         }
       }
-      await page.locator('.period-control select').selectOption('1');
+      await period.selectOption('1');
       assert.equal(await order(), 'CBAD');
       console.log(name, size.width + '×' + size.height, 'four controls, eight orders and week change passed');
     }

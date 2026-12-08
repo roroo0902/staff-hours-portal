@@ -37,7 +37,7 @@ test('conflicting dates for the same week across employees are rejected', () => 
 const gapRow = {gap:{hours:10,seconds:36000,estimated:false}};
 const period = '2026/11/01 ～ 2026/11/22';
 const leave = (date, minutes, category = '特休', status = '已登錄') => ({date, minutes, category, status});
-const history = entries => [{month:'2026/11', days:{特休:9}, entries}];
+const history = (entries, days = {特休:0}) => [{month:'2026/11', days, entries}];
 
 test('a pending report or a single-sided shift suppresses only its own weekly difference and gaps', () => {
   const weeks = [['01','01'],['02','08'],['09','15']].map(([start,end], index) => ({
@@ -57,24 +57,24 @@ test('a pending report or a single-sided shift suppresses only its own weekly di
 
 test('only dated, confirmed leave credits the weekly balance, preserving the raw gap', () => {
   const week = {week:2,start:'2026/11/02',end:'2026/11/08',gap:gapRow.gap,status:'已核對'};
-  const adjust = entries => withMonthlyLeave({...gapRow,weeks:[week],monthlyHistory:history(entries)},period).weeks[0];
+  const adjust = (entries, days) => withMonthlyLeave({...gapRow,weeks:[week],monthlyHistory:history(entries, days)},period).weeks[0];
   const settled = adjust([leave('2026/11/03',120,'公喪假','待核對：假別細分')]);
   assert.equal(settled.gap.seconds,36000);
   assert.equal(settled.leaveGap.seconds,28800);
   assert.equal(adjust([{...leave('2026/11/03',120),end:'2026/11/04'}]).leaveGap,null);
   assert.equal(adjust([leave('2026/11/03',null)]).leaveGap,null);
-  assert.equal(adjust([]).leaveGap,null);
+  assert.equal(adjust([], {特休:1}).leaveGap,null);
   assert.equal(adjust([leave('2026/11/09',null)]).leaveGap.seconds,36000);
 });
 
-test('dated statutory leave credits hours once up to the gap; unresolved other leave and period-only cases do not', () => {
+test('dated statutory leave credits hours once up to the gap while period-only cases do not count', () => {
   const entries = [leave('2026/11/02',480,'公喪假'),leave('2026/11/03',480,'公喪假'),leave('2026/11/04',480,'公喪假'),
-    leave('2026/11/05',30,'其他假期'), {...leave('2026/11/06',60,'其他假期'),confirmedOther:true}];
+    {...leave('2026/11/06',60,'其他假期'),confirmedOther:true}];
   const result = withMonthlyLeave({gap:{hours:998/60, seconds:59880, estimated:false},monthlyHistory:history(entries)},period);
   assert.equal(result.gap.seconds,0);
   assert.equal(result.appliedLeaveSeconds,59880);
   assert.equal(result.leaveSeconds,25*3600);
-  assert.equal(result.leaveIncomplete,true);
+  assert.equal(result.leaveIncomplete,false);
   const register = {annual:{asOf:'2026/11/30'},records:[
     {kind:'留停',category:'育嬰留職停薪',start:'2026/11/01',end:'2026/11/30'},
     {kind:'案件',category:'婚假',start:'2026/11/01',end:'2026/11/30'},
@@ -94,16 +94,98 @@ test('monthly gap credits dated annual leave once, through the report cutoff, re
   assert.equal(row.gap.seconds, 36000);
 });
 
-test('unconfirmed entries stay pending, monthly days alone do not count, and gaps stop at zero', () => {
-  const entries = [leave('2026/11/11',240), leave('2026/11/12',480,'特休','待核對'), leave('2026/11/13', null,'假別待核')];
-  const result = withMonthlyLeave({...gapRow, monthlyHistory:history(entries)}, period);
-  assert.equal(result.leaveSeconds, 14400);
-  assert.deepEqual(result.gap, {seconds:21600,hours:6,estimated:true});
+test('monthly leave totals without positive dated records keep the adjusted gap pending', () => {
+  for (const entries of [[], [leave('2026/11/11',0)], [leave('2026/11/11',480,'病假')]]) {
+    const result = withMonthlyLeave({...gapRow, monthlyHistory:history(entries, {特休:1})}, period);
+    assert.equal(result.leaveIncomplete,true);
+    assert.equal(result.gap,null);
+    assert.deepEqual(result.preLeaveGap,gapRow.gap);
+  }
+});
+
+test('an unresolved entry keeps the adjusted gap pending even when the confirmed annual minutes match the summary', () => {
+  for (const entry of [leave('2026/11/12',480,'特休','待核對'), leave('2026/11/12',null,'假別待核'),
+    leave('2026/11/12',60,'其他假期')]) {
+    const result = withMonthlyLeave({...gapRow, monthlyHistory:history([leave('2026/11/11',240), entry], {特休:0.5})}, period);
+    assert.equal(result.leaveIncomplete,true);
+    assert.equal(result.gap,null);
+    assert.deepEqual(result.preLeaveGap,gapRow.gap);
+  }
+});
+
+test('a partial set of confirmed entries leaves the monthly adjusted gap pending without suppressing known weekly results', () => {
+  const week = {week:3,start:'2026/11/09',end:'2026/11/15',gap:gapRow.gap,status:'已核對'};
+  const result = withMonthlyLeave({...gapRow, weeks:[week], monthlyHistory:history([leave('2026/11/11',480)], {特休:2})}, period);
+  assert.equal(result.leaveIncomplete,true);
+  assert.equal(result.gap,null);
+  assert.equal(result.weeks[0].gap.seconds,36000);
+  assert.equal(result.weeks[0].leaveGap.seconds,7200);
+});
+
+test('confirmed records after the cutoff can reconcile the monthly rollup without reducing the current gap', () => {
+  const fullMonthEntries = [leave('2026/11/18',240), leave('2026/11/25',480)];
+  const adjusted = withMonthlyLeave({...gapRow, monthlyHistory:history(fullMonthEntries, {特休:1.5})}, period);
+  assert.equal(adjusted.leaveIncomplete,false);
+  assert.equal(adjusted.gap.seconds,21600);
+  const futureOnly = withMonthlyLeave({...gapRow, monthlyHistory:history(fullMonthEntries.slice(1), {特休:1})}, period);
+  assert.equal(futureOnly.gap.seconds,36000);
+});
+
+test('part-time annual leave can reconcile to a shorter day when the matching entitlement establishes its basis', () => {
+  const row = {...gapRow, type:'非全職', monthlyHistory:history([leave('2026/11/11',240)], {特休:1}),
+    leave:{asOf:'2026/11/30',start:'2026/01/01',entitlement:1680},
+    leaveRegister:{annual:{asOf:'2026/11/30',start:'2026/01/01',entitlement:7,status:'已核對'},records:[]}};
+  assert.equal(withMonthlyLeave(row,period).gap.seconds,21600);
+  const mismatched = {...row, leave:{...row.leave, asOf:'2026/10/31'}};
+  assert.equal(withMonthlyLeave(mismatched,period).gap,null);
+  const conflicting = withMonthlyLeave({...row, attendance:{annual:1}},period);
+  assert.equal(conflicting.leaveIncomplete,true);
+  assert.equal(conflicting.gap,null);
+  assert.equal(withMonthlyLeave({...row, monthlyHistory:history([], {特休:1})},period).leaveIncomplete,true);
+});
+
+test('part-time annual leave requires enough confirmed minutes when the personal day basis is unavailable', () => {
+  const row = {...gapRow, type:'非全職', attendance:{annual:0,other:0}};
+  const partial = withMonthlyLeave({...row, monthlyHistory:history([leave('2026/11/11',1)], {特休:2})},period);
+  assert.equal(partial.leaveIncomplete,true);
+  assert.equal(partial.gap,null);
+  const sufficient = withMonthlyLeave({...row, monthlyHistory:history([leave('2026/11/11',240)], {特休:0.5})},period);
+  assert.equal(sufficient.gap.seconds,21600);
+});
+
+test('other leave in the attendance summary requires sufficient confirmed nonannual minutes within the report cutoff', () => {
+  const annual = leave('2026/11/11',480);
+  const other = leave('2026/11/12',240,'病假');
+  const future = leave('2026/11/27',120,'事假');
+  const row = {...gapRow, attendance:{annual:0,other:0.5}};
+  for (const entries of [[annual], [annual,{...other,minutes:120},future]]) {
+    const result = withMonthlyLeave({...row, monthlyHistory:history(entries)},period);
+    assert.equal(result.leaveIncomplete,true);
+    assert.equal(result.gap,null);
+    assert.deepEqual(result.preLeaveGap,gapRow.gap);
+  }
+  assert.equal(withMonthlyLeave({...row, monthlyHistory:history([other])},period).gap.seconds,21600);
+});
+
+test('a rounded-looking monthly day still requires matching daily minutes', () => {
+  const entries = [leave('2026/11/11',465)];
+  const unmatched = withMonthlyLeave({...gapRow, monthlyHistory:history(entries, {特休:1})},period);
+  assert.equal(unmatched.leaveIncomplete,true);
+  assert.equal(unmatched.gap,null);
+  const adjusted = withMonthlyLeave({...gapRow, monthlyHistory:history(entries, {特休:0.96875})},period);
+  assert.equal(adjusted.gap.seconds,8100);
+});
+
+test('explicitly zero monthly leave keeps the raw gap and sufficient dated leave stops at zero', () => {
   assert.equal(withMonthlyLeave({...gapRow, monthlyHistory:history([])}, period).gap.seconds, 36000);
-  assert.equal(withMonthlyLeave({...gapRow, monthlyHistory:history([leave('2026/11/11',720)])}, period).gap.seconds,0);
-  assert.equal(withMonthlyLeave({...gapRow, monthlyHistory:history(entries),gap:null}, period).gap,null);
+  assert.equal(withMonthlyLeave({...gapRow, monthlyHistory:history([leave('2026/11/11',720)], {特休:1.5})}, period).gap.seconds,0);
   assert.equal(withMonthlyLeave(gapRow, period).gap,null);
   assert.equal(withMonthlyLeave({gap:{hours:0,seconds:0,estimated:false}}, period).gap.seconds,0);
+
+  const missingRawGap = withMonthlyLeave({gap:null, monthlyHistory:history([], {特休:1})}, period);
+  assert.equal(missingRawGap.leaveIncomplete,true);
+  assert.equal(missingRawGap.preLeaveGap,null);
+  assert.equal(missingRawGap.gap,null);
 });
 
 test('current register fallback credits only known single days through its own cutoff', () => {
@@ -111,7 +193,8 @@ test('current register fallback credits only known single days through its own c
   const row = {...gapRow, leaveRegister:{annual:{asOf:'2026/11/19'},records:[
     record('2026/11/19','2026/11/19',60),record('2026/11/20','2026/11/20',60),record('2026/11/14','2026/11/16',120)]}};
   const result = withMonthlyLeave(row,period);
-  assert.deepEqual(result.gap, {hours:9,seconds:32400,estimated:true});
+  assert.equal(result.gap,null);
+  assert.deepEqual(result.preLeaveGap,gapRow.gap);
   assert.equal(result.leaveIncomplete,true);
-  assert.equal(withMonthlyLeave({...row,gap:{hours:10,seconds:null,estimated:false}},period).gap.seconds,null);
+  assert.equal(withMonthlyLeave({...row,gap:{hours:10,seconds:null,estimated:false}},period).preLeaveGap.seconds,null);
 });

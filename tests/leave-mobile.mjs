@@ -166,9 +166,12 @@ async function main(role,width) {
       await page.getByRole('button',{name:'‹ 全員總覽'}).click();
       const first = page.locator('.overview-table tbody tr').first();
       assert.match(await first.locator('[data-label="本月排班缺口"]').innerText(), /0\s*小時\s*00\s*分/);
-      await page.getByRole('combobox',{name:'查看週次'}).selectOption('1');
+      const period = page.getByRole('combobox',{name:'查看期間'});
+      await period.selectOption('month');
+      assert.equal(await first.locator('td[data-label^="本週"]').count(),0);
+      await period.selectOption('1');
       assert.equal(await first.locator('[data-label="本週排班缺口"]').innerText(),'待核對');
-      await page.getByRole('combobox',{name:'查看週次'}).selectOption('5');
+      await period.selectOption('5');
       const second = page.locator('.overview-table tbody tr').nth(1);
       assert.equal(await second.locator('[data-label="本週排班缺口"]').innerText(),'待核對');
       await page.getByRole('checkbox',{name:'只看待核對'}).check();
@@ -276,6 +279,27 @@ async function main(role,width) {
       await report.getByText('與月結相符',{exact:true}).waitFor();
     }
     await layout();
+    // Simulate a later sync with a positive month-end leave total but no dated entries.
+    month[1][1] = '2026/11/01 ～ 2026/11/30';
+    for (let i=history.length-1; i>0; i--) {
+      const [person, period, kind] = history[i];
+      if (person === '小禾' && period === '2026/11' && kind === '登錄') history.splice(i,1);
+    }
+    await page.locator('#refresh').click();
+    const pendingText = '請假時數待核對';
+    if (role === 'admin') {
+      await report.getByRole('combobox',{name:'查看期間'}).selectOption('month');
+      const staff = report.getByRole('row').filter({has:page.getByRole('button',{name:'查看小禾的個人工時'})});
+      const monthlyGap = staff.locator('[data-label="本月排班缺口"]');
+      assert.match(await monthlyGap.innerText(),/請假時數待核對/);
+      assert.match(await monthlyGap.innerText(),/未扣請假[：:][\s約]*5\s*小時\s*0+\s*分/);
+      await staff.getByRole('button',{name:'查看小禾的個人工時'}).click();
+    }
+    await gap.locator('.work-gap-value').getByText(pendingText,{exact:true}).waitFor();
+    assert.equal(await gap.locator('.work-gap-value').innerText(),pendingText);
+    assert.match(await gap.locator('.work-gap-note').innerText(),/未扣請假[：:][\s約]*300\s*分鐘/);
+    assert.doesNotMatch(await gap.innerText(),/已扣除請假/);
+    assert.ok(await gap.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth));
     await page.getByRole('button',{name:'登出',exact:true}).click();
     assert.equal(await report.textContent(),'');
     console.log(role,width+'px OK');

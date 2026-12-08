@@ -16,7 +16,20 @@ const site = 'https://portal.example';
 const source = new URL('../', import.meta.url);
 const owner = 'fixture-owner', overview = 'fixture-overview';
 const hash = value => createHash('sha256').update(value).digest('hex');
-const config = {clientId:'fixture-client', issuerFingerprint:hash(owner), adminFileFingerprint:hash(overview)};
+const folderId = 'fixture-schedule-folder';
+const folder = {id:folderId, name:'診所自動排班系統－備份',
+  mimeType:'application/vnd.google-apps.folder', trashed:false};
+const scheduleName = '2026年11月班表.pdf';
+const modifiedTime = '2026-12-08T16:15:25.000Z';
+const archive = new Map([
+  ['alice-a1b2c3', {name:scheduleName, body:'合成資料版本一', modifiedTime}],
+  ['baker-a1b2c3', {name:scheduleName, body:'合成資料版本二', modifiedTime}],
+  ['copy-of-alice', {name:scheduleName, body:'合成資料版本一', modifiedTime}],
+  ['undated-file', {name:'補登班表.pdf', body:'合成資料無月份', modifiedTime:'2026-12-07T02:04:06.000Z'}]
+].map(([id, {body, ...fields}]) => [id, {body, meta:{...fields, id, mimeType:'application/pdf',
+  parents:[folderId], trashed:false, size:String(Buffer.byteLength(body)), sha256Checksum:hash(body)}}]));
+const config = {clientId:'fixture-client', issuerFingerprint:hash(owner), adminFileFingerprint:hash(overview),
+  scheduleFolderFingerprint:hash(folderId)};
 const evidenceDir = process.argv[2] ? resolve(process.argv[2]) : null;
 const sdk = `window.google = {accounts:{oauth2:{
   initTokenClient(options) {return {requestAccessToken() {
@@ -25,8 +38,13 @@ const sdk = `window.google = {accounts:{oauth2:{
   hasGrantedAllScopes() {return true;}
 }}};`;
 
+const parser = `export async function parseSchedule(file, {month}) {
+  return {rows:[{name:await file.text(), date:month+'-01', shift:'早診', status:'已辨識'}], warnings:[]};
+}`;
+
 async function intercept(context, role) {
   const unexpected = [], apiReads = [];
+  const downloadIds = [];
   const {name, month, register, history} = leaveFixture(role);
   const id = role === 'admin' ? overview : 'fixture-personal';
   const ranges = new Map([["'工時核對'!A1:AH",month], ["'假別明細'!A1:L",register],
@@ -45,6 +63,9 @@ async function intercept(context, role) {
       if (url.pathname === '/portal-config.mjs') {
         return route.fulfill({contentType:'text/javascript', body:'export const config = ' + JSON.stringify(config)});
       }
+      if (url.pathname === '/schedule-parser.mjs') {
+        return route.fulfill({contentType:'text/javascript', body:parser});
+      }
       if (!/^\/(?:|[\w-]+\.(?:html|mjs|css)|assets\/(?:game\/)?[\w.-]+)$/.test(url.pathname)) return reject();
       const path = fileURLToPath(new URL(url.pathname.slice(1) || 'index.html', source));
       return route.fulfill({path, ...(path.endsWith('.mjs') ? {contentType:'text/javascript'} : {})});
@@ -55,9 +76,24 @@ async function intercept(context, role) {
     if (request.headers().authorization !== 'Bearer fixture-token') return reject();
     apiReads.push(url.href);
     if (url.origin === 'https://www.googleapis.com' && url.pathname === '/drive/v3/files') {
+      const query = url.searchParams.get('q') || '';
+      if (role === 'admin' && query.includes(folder.name)) return route.fulfill({headers, json:{files:[folder]}});
+      if (role === 'admin' && query.includes("'" + folderId + "' in parents")) {
+        return route.fulfill({headers, json:{files:[...archive.values()].map(({meta}) => meta)}});
+      }
       const files = url.searchParams.get('spaces') === 'appDataFolder' ? [] : [{id, name, trashed:false,
         mimeType:'application/vnd.google-apps.spreadsheet', ownedByMe:role === 'admin', owners:[{permissionId:owner}]}];
       return route.fulfill({headers, json:{files}});
+    }
+    if (role === 'admin' && url.origin === 'https://www.googleapis.com') {
+      if (url.pathname === '/drive/v3/about') return route.fulfill({headers, json:{user:{permissionId:owner}}});
+      const fileId = url.pathname.match(/^\/drive\/v3\/files\/([\w-]+)$/)?.[1];
+      if (archive.has(fileId)) {
+        const {body, meta} = archive.get(fileId);
+        if (url.searchParams.get('alt') !== 'media') return route.fulfill({headers, json:meta});
+        downloadIds.push(fileId);
+        return route.fulfill({headers, contentType:'application/pdf', body});
+      }
     }
     if (url.origin === 'https://sheets.googleapis.com' && url.pathname.startsWith('/v4/spreadsheets/' + id + '/values/')) {
       const range = decodeURIComponent(url.pathname.split('/').at(-1));
@@ -65,7 +101,7 @@ async function intercept(context, role) {
     }
     return reject();
   });
-  return {unexpected, apiReads};
+  return {unexpected, apiReads, downloadIds};
 }
 
 async function checkLayout(page) {
@@ -127,10 +163,52 @@ async function runFlow(page, width, file, capture = false) {
   assert.equal(await panel.locator('input[type=file]').inputValue(), '');
 }
 
+async function runArchiveFlow(page, panel, downloadIds) {
+  const button = name => panel.getByRole('button', {name, exact:true});
+  const picker = panel.getByRole('combobox', {name:/備份檔案/});
+  const month = panel.locator('input[type=month]');
+  const listBackups = button('從備份選擇班表');
+  const parseBackup = button('解析備份班表');
+  await listBackups.click();
+  await panel.getByText('找到 3 份備份班表。').waitFor();
+  assert.ok(await parseBackup.isDisabled());
+  const labels = await picker.locator('option').allTextContents();
+  assert.equal(labels.length, 4);
+  for (const [index, id] of ['alice-a1b2c3', 'baker-a1b2c3'].entries()) {
+    assert.ok(labels[index + 1].includes(id), 'matching short IDs require a distinct full ID');
+    assert.ok(labels[index + 1].includes('2026/12/09 00:15:25'));
+    assert.ok(labels[index + 1].includes(scheduleName));
+    await picker.selectOption(id);
+    assert.equal(await month.inputValue(), '2026-11');
+    await checkLayout(page);
+    await parseBackup.click();
+    await panel.getByRole('heading', {name:'班表核對預覽'}).waitFor();
+    const sourceDetails = panel.locator('.si-source');
+    assert.ok((await sourceDetails.innerText()).includes(id));
+    assert.ok((await sourceDetails.innerText()).includes('2026/12/09 00:15:25'));
+    assert.equal(await sourceDetails.getByRole('link', {name:'開啟備份原檔'}).getAttribute('href'),
+      'https://drive.google.com/file/d/' + id + '/view');
+    await panel.getByText(archive.get(id).body, {exact:true}).waitFor();
+    await panel.getByText('2026-11-01', {exact:true}).last().waitFor();
+    await checkLayout(page);
+    await button('返回選擇班表').click();
+    assert.equal(await picker.inputValue(), id);
+  }
+  await month.fill('2026-10');
+  await picker.selectOption('undated-file');
+  assert.equal(await month.inputValue(), '2026-10', 'Drive modified time must not fill the schedule month');
+  await listBackups.click();
+  await panel.getByText('找到 3 份備份班表。').waitFor();
+  assert.equal(await picker.inputValue(), 'undated-file');
+  assert.equal(await month.inputValue(), '2026-10');
+  assert.deepEqual(await picker.locator('option').allTextContents(), labels);
+  assert.deepEqual(downloadIds, ['alice-a1b2c3', 'baker-a1b2c3']);
+}
+
 async function main(browser, role, width) {
   const context = await browser.newContext({viewport:{width,height:880}, isMobile:width < 500, serviceWorkers:'block'});
   try {
-    const {unexpected, apiReads} = await intercept(context, role);
+    const {unexpected, apiReads, downloadIds} = await intercept(context, role);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -179,6 +257,9 @@ async function main(browser, role, width) {
       await panel.getByRole('button',{name:'以此檔名預覽範例'}).click();
       await panel.getByRole('heading',{name:'核對預覽'}).waitFor();
       assert.deepEqual(apiReads.filter(url => !url.includes('spaces=appDataFolder')), initialReads);
+      await panel.getByRole('button',{name:'返回上傳', exact:true}).click();
+      await panel.getByRole('button',{name:'返回班表上傳', exact:true}).click();
+      await runArchiveFlow(page, panel, downloadIds);
     }
     await page.getByRole('button', {name:'登出', exact:true}).click();
     assert.equal(await upload.count(), 0);

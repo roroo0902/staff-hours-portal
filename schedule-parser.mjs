@@ -26,6 +26,22 @@ function lastDay(month) {
   return new Date(Date.UTC(y,m,0)).getUTCDate();
 }
 
+function reviewRepeatedPeople(people, rows, warnings, location) {
+  const seen=new Set(), repeated=new Set();
+  for (const name of people) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  if (!repeated.size) return;
+  for (const row of rows) if (repeated.has(row.name)) row.status='待核對';
+  for (const name of repeated) warnings.push(name+'：原表有重複姓名列（'+location+'）。');
+}
+
+function reviewUnverifiedMonth({rows,warnings}, page) {
+  warnings.push('第 '+page+' 頁未辨識到原表年月，日期依所選月份暫列待核。');
+  for (const row of rows) row.status='待核對';
+}
+
 export function parseMatrix(lines, month, names, page) {
   const heading = lines.findIndex(line=>line.some(t=>t.s==='總時數'));
   if (heading < 0) return null;
@@ -45,15 +61,18 @@ export function parseMatrix(lines, month, names, page) {
     t.s!=='日一二三四五六'[(first+i)%7] || Math.abs(t.x-dates[i].x)>pitch*.45))
     throw Error('星期欄與所選月份或日期位置不符，請核對原檔。');
   const warnings=[], rows=[], people=[], unmarked=[];
+  let completeRows=0;
   for (const line of lines.slice(heading+2)) {
     const left=dates[0].x-pitch*.55;
     const name=line.filter(t=>t.x<left).map(t=>t.s).join('');
     const total=line.filter(t=>Math.abs(t.x-end)<pitch*.6).map(t=>t.s).join('');
     if (!name && !total) continue;
     if (!name || !/^\d+(?:\.\d+)?$/.test(total)) {
+      if (name && names.has(name)) people.push(name);
       warnings.push('第 '+page+' 頁有一列缺少姓名或可核對的總時數。');
       continue;
     }
+    completeRows++;
     const codes=Array.from({length:dates.length},()=>[]);
     const problems = [];
     for (const t of line.filter(t=>t.x>=left && t.x<end-pitch*.6)) {
@@ -63,7 +82,7 @@ export function parseMatrix(lines, month, names, page) {
       }
       codes[i].push(t.s);
     }
-    const entries=[], seenName=people.includes(name);
+    const entries=[];
     let sum=0;
     for (let i=0;i<codes.length;i++) {
       if (!codes[i].length) continue;
@@ -79,7 +98,6 @@ export function parseMatrix(lines, month, names, page) {
     }
     if (sum!==Number(total)) problems.push('班別換算時數與原表總時數不符');
     if (names.size && !names.has(name)) problems.push('姓名未與目前名冊相符');
-    if (seenName) problems.push('原表有重複姓名列');
     if (problems.length) {
       for(const row of entries) row.status='待核對';
       warnings.push(name+'：'+[...new Set(problems)].join('、')+'。');
@@ -87,8 +105,9 @@ export function parseMatrix(lines, month, names, page) {
     if (!codes.some(cell=>cell.length) && Number(total)===0) unmarked.push(name);
     people.push(name); rows.push(...entries);
   }
-  if (!people.length) throw Error('沒有找到含姓名和總時數的班表資料列。');
-  if (unmarked.length) warnings.push('第 '+page+' 頁共 '+people.length+' 人，其中 '+unmarked.length+
+  if (!completeRows) throw Error('沒有找到含姓名和總時數的班表資料列。');
+  reviewRepeatedPeople(people,rows,warnings,'第 '+page+' 頁');
+  if (unmarked.length) warnings.push('第 '+page+' 頁共 '+completeRows+' 人，其中 '+unmarked.length+
     ' 人原表沒有排班記號：'+unmarked.join('、')+'。');
   return {rows,warnings,people};
 }
@@ -105,7 +124,7 @@ async function parsePdf(file, options) {
     signal?.throwIfAborted();
     const doc=await task.promise;
     const result={month:options.month,rows:[],warnings:[]};
-    let knownMonth='';
+    const peopleByPage=[];
     for(let pageNo=1;pageNo<=doc.numPages;pageNo++) {
       signal?.throwIfAborted();
       onProgress('正在解析 PDF 第 '+pageNo+' / '+doc.numPages+' 頁');
@@ -118,7 +137,6 @@ async function parsePdf(file, options) {
       const lines = pdfLines(tokens);
       const printedMonth=lines.map(line=>documentMonth(line.map(t=>t.s).join(''))).find(Boolean);
       if (printedMonth && printedMonth!==options.month) throw Error('原檔月份為 '+printedMonth+'，請選擇相同的班表月份。');
-      knownMonth ||= printedMonth;
       let parsed = vp.rotation===0 ? parseMatrix(lines,options.month,names,pageNo) : null;
       if (!parsed) {
         onProgress('正在辨識第 '+pageNo+' 頁的圖片格線');
@@ -138,13 +156,13 @@ async function parsePdf(file, options) {
           await page.render({canvas,viewport}).promise;
           parsed=await parseImageCanvas(canvas,{...options,pageNo});
         } finally {canvas.width=canvas.height=0;}
-      } else if (!knownMonth) {
-        parsed.warnings.push('第 '+pageNo+' 頁未辨識到原表年月，日期依所選月份暫列待核。');
-        for (const row of parsed.rows) row.status='待核對';
       }
+      if (!printedMonth && !parsed.printedMonth) reviewUnverifiedMonth(parsed,pageNo);
+      peopleByPage.push(...new Set(parsed.people));
       result.rows.push(...parsed.rows);result.warnings.push(...parsed.warnings);
       page.cleanup();
     }
+    reviewRepeatedPeople(peopleByPage,result.rows,result.warnings,'跨頁');
     const firstOccurrence=new Map(), repeated=new Set();
     for(const row of result.rows) {
       const key=JSON.stringify([row.name,row.date,row.shift]);
@@ -174,7 +192,9 @@ export async function parseSchedule(file,{month,names=[],signal,onProgress=()=>{
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    return {...await parseImageCanvas(canvas,{...options,pageNo:1}),month};
+    const parsed=await parseImageCanvas(canvas,{...options,pageNo:1});
+    if (!parsed.printedMonth) reviewUnverifiedMonth(parsed,1);
+    return {rows:parsed.rows,warnings:parsed.warnings,month};
   } finally {image.close();canvas.width=canvas.height=0;}
 }
 
@@ -316,21 +336,22 @@ async function parseImageCanvas(canvas,{month,names,signal,onProgress,pageNo}) {
     const gridWidth=x.at(-1)-x[0];
     const title=rect(x[0]+gridWidth*.30,Math.max(0,y[0]-4.65*pitch),x[0]+gridWidth*.73,y[0]-3.12*pitch);
     const titleText=await labels(worker,canvas,[title],'0123456789年月排班表');
-    const printed=documentMonth(titleText[0]);
-    if(printed && printed!==month)throw Error('原檔月份為 '+printed+'，請選擇相同的班表月份。');
+    const printedMonth=documentMonth(titleText[0]);
+    if(printedMonth && printedMonth!==month)throw Error('原檔月份為 '+printedMonth+'，請選擇相同的班表月份。');
     const warnings=[];
-    if(!printed)warnings.push('月份文字未能完整辨識，請將所選月份與原圖核對。');
     const nameAreas=Array.from({length:3*count},(_,i)=>rect(x[0],y[i],x[1],y[i+1]));
     const lowerNames=Array.from({length:count},(_,i)=>rect(lower[0].left,lower[i+2].y,x[1],lower[i+3].y));
     onProgress('正在辨識姓名並核對上下兩張表格的位置');
     const alphabet=[...new Set([...names].join(''))].join('');
     const topNames=await labels(worker,canvas,nameAreas,alphabet);
     const bottomNames=await labels(worker,canvas,lowerNames,alphabet);
-    const rows=[],unmarked=[];
+    const rows=[],people=[],unmarked=[];
     for(let i=0;i<count;i++) {
       const candidates=[...new Set([topNames[i],topNames[i+count],topNames[i+2*count],bottomNames[i]].filter(Boolean))];
       const found=candidates.filter(s=>names.has(s));
-      const name=found.length===1?found[0]:(candidates.length===1?candidates[0]:'姓名列 '+(i+1));
+      const recognizedName=found.length===1?found[0]:(candidates.length===1?candidates[0]:'');
+      const name=recognizedName || '姓名列 '+(i+1);
+      if (recognizedName) people.push(recognizedName);
       if(!found.length || found.length>1)warnings.push('第 '+(i+1)+' 個姓名列待核對：'+(candidates.join('／')||'無法辨識')+'。');
       let nonempty=0;
       for(let k=0;k<3;k++){
@@ -353,9 +374,10 @@ async function parseImageCanvas(canvas,{month,names,signal,onProgress,pageNo}) {
       }
       if(!nonempty)unmarked.push(name);
     }
+    reviewRepeatedPeople(people,rows,warnings,'第 '+pageNo+' 頁');
     warnings.unshift('影像勾選與姓名皆須對照原檔；沒有辨識到記號的空格未列為排休。');
     if(unmarked.length)warnings.push('第 '+pageNo+' 頁共 '+count+' 人，以下 '+unmarked.length+' 人未辨識到排班記號：'+unmarked.join('、')+'。');
-    return {rows,warnings};
+    return {rows,warnings,people,printedMonth};
   };
   signal?.addEventListener('abort',cancel,{once:true});
   try {return await Promise.race([run(),aborted]);}

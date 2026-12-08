@@ -14,9 +14,9 @@ async function withDrive(options, check) {
   const items = new Map(), grants=[], calls=[];
   const folder = {id:folderId,name:'診所自動排班系統－備份',mimeType:'application/vnd.google-apps.folder',
     trashed:false,shared:false,capabilities:{canAddChildren:true},...options.folder};
-  async function add(id, blob, parent=folderId) {
+  async function add(id, blob, parent=folderId, fields={}) {
     const meta = {id,name:blob.name,mimeType:blob.type,size:String(blob.size),parents:[parent],trashed:false,
-      sha256Checksum:hash(Buffer.from(await blob.arrayBuffer())),modifiedTime:'2026-12-06T00:00:00Z'};
+      sha256Checksum:hash(Buffer.from(await blob.arrayBuffer())),modifiedTime:'2026-12-06T00:00:00Z',...fields};
     items.set(id,{blob,meta});
   }
   await add('november',file);
@@ -41,7 +41,8 @@ async function withDrive(options, check) {
       }
       if (path === '/drive/v3/files') {
         const q=url.searchParams.get('q');
-        if(q.includes('in parents')) return Response.json({files:[...items.values()].map(x => x.meta)});
+        if(q.includes('in parents')) return Response.json({files:[...items.values()].map(x => x.meta)
+          .sort((a,b)=>b.modifiedTime.localeCompare(a.modifiedTime))});
         return Response.json({files:[{...folder,id:'same-name-other-id'},folder]});
       }
       if (path === '/drive/v3/files/generateIds') return Response.json({ids:['generated-'+(++next)]});
@@ -67,7 +68,7 @@ async function withDrive(options, check) {
     };
     const service=createScheduleDrive({clientId:'fixture',folderFingerprint:hash(folderId),portalToken:'login',
       isActive:()=>!controller.signal.aborted,signal:controller.signal});
-    await check({service,items,grants,calls,controller});
+    await check({service,items,grants,calls,controller,add});
   } finally {
     controller.abort();
     globalThis.fetch=originals.fetch;
@@ -86,6 +87,25 @@ test('reads authorized originals after listing only the pinned backup folder',()
   await assert.rejects(service.readBackup('outside'),/不在指定/);
   assert.ok(calls.every(([method])=>method==='GET'));
 }));
+
+test('archive lists one verified-identical copy while keeping different versions and unknown checksums',()=>
+  withDrive({},async ({service,calls,add})=>{
+    const fields={modifiedTime:'2026-12-07T00:00:00Z'};
+    await add('copy-b',file,folderId,fields);
+    await add('copy-a',file,folderId,fields);
+    await add('revised',new File(['%PDF-1.7\nrevised'],file.name,{type:file.type}),folderId,fields);
+    await add('renamed',new File([file],'另一份班表.pdf',{type:file.type}),folderId,fields);
+    await add('other-format',new File([file],file.name,{type:'image/png'}),folderId,fields);
+    await add('unknown-1',file,folderId,{...fields,sha256Checksum:undefined});
+    await add('unknown-2',file,folderId,{...fields,sha256Checksum:undefined});
+    await add('invalid-1',file,folderId,{...fields,sha256Checksum:'unverified'});
+    await add('invalid-2',file,folderId,{...fields,sha256Checksum:'unverified'});
+    const backups=await service.listBackups();
+    assert.deepEqual(backups.map(backup=>backup.id).sort(),
+      ['copy-a','invalid-1','invalid-2','other-format','renamed','revised','unknown-1','unknown-2']);
+    assert.equal(await (await service.readBackup('copy-b')).file.text(),await file.text());
+    assert.ok(calls.every(([method])=>method==='GET'));
+  }));
 
 test('uploads file bytes, reads back the saved ID, and reuses prior originals',()=>withDrive({},async ({service,calls,grants})=>{
   assert.equal((await service.backupFile(file)).reused,true);

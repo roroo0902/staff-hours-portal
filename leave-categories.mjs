@@ -10,3 +10,25 @@ const dayFormat = new Intl.NumberFormat('zh-TW', {maximumFractionDigits:5});
 export function eightHourDays(minutes) {
   return Number.isSafeInteger(minutes) ? dayFormat.format(minutes / 480) + ' 天' : minutes || '待核對';
 }
+
+export function usesPersonalLeaveDay(type) {
+  return /時薪|非全職|兼職|部分工時|部份工時|工讀|\bPT\b/i.test(type);
+}
+
+export function annualBalanceDays(row, key, useMinutes) {
+  const snapshot = row.leave;
+  const annual = row.leaveRegister?.annual;
+  const value = (useMinutes ? snapshot : annual)?.[key];
+  if (!usesPersonalLeaveDay(row.type)) return useMinutes ? eightHourDays(value)
+    : value == null ? '待核對' : dayFormat.format(value) + ' 天';
+  const samePeriod = annual && (!useMinutes || (annual.start === snapshot?.start && annual.asOf === snapshot?.asOf));
+  const days = samePeriod ? annual[key] : null;
+  if (days === 0 || (days == null && value === 0)) return '0 天';
+  const agreementAt = date => row.monthlyHistory?.find(item => item.month === date?.slice(0,7))?.contractMinutes;
+  if (!agreementAt((useMinutes ? snapshot : annual)?.asOf)) return '待填約定工時';
+  if (typeof value === 'string') return value;
+  if (Number.isFinite(days)) return dayFormat.format(days) + ' 天';
+  const openingMinutes = agreementAt(snapshot?.start);
+  return useMinutes && Number.isSafeInteger(value) && openingMinutes > 0
+    ? dayFormat.format(value / openingMinutes) + ' 天' : '待核對';
+}

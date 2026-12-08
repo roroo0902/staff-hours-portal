@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportWeeks, withMonthlyLeave } from '../hours-dashboard.mjs';
+import { annualBalanceDays } from '../leave-categories.mjs';
 
 const entry = (week, start, end) => ({ week, start, end });
 const report = (period, ...lists) => ({ period, rows: lists.map(weeks => ({ weeks })) });
@@ -131,11 +132,11 @@ test('confirmed records after the cutoff can reconcile the monthly rollup withou
   assert.equal(futureOnly.gap.seconds,36000);
 });
 
-test('part-time annual leave can reconcile to a shorter day when the matching entitlement establishes its basis', () => {
+test('past entitlement snapshots cannot substitute for a missing part-time agreement', () => {
   const row = {...gapRow, type:'非全職', monthlyHistory:history([leave('2026/11/11',240)], {特休:1}),
     leave:{asOf:'2026/11/30',start:'2026/01/01',entitlement:1680},
     leaveRegister:{annual:{asOf:'2026/11/30',start:'2026/01/01',entitlement:7,status:'已核對'},records:[]}};
-  assert.equal(withMonthlyLeave(row,period).gap.seconds,21600);
+  assert.equal(withMonthlyLeave(row,period).leavePendingReason,'待填約定工時');
   const outsideSupportedDay = {...row, leave:{...row.leave, entitlement:4200}};
   assert.equal(withMonthlyLeave(outsideSupportedDay,period).monthlyHistory[0].annualDaySeconds,null);
   const mismatched = {...row, leave:{...row.leave, asOf:'2026/10/31'}};
@@ -146,13 +147,49 @@ test('part-time annual leave can reconcile to a shorter day when the matching en
   assert.equal(withMonthlyLeave({...row, monthlyHistory:history([], {特休:1})},period).leaveIncomplete,true);
 });
 
+test('personal and overview balances show registered days using the individual agreement', () => {
+  const row = {type:'時薪',leave:{asOf:'2026/11/30',start:'2026/04/07',remaining:1200},
+    leaveRegister:{annual:{asOf:'2026/11/30',start:'2026/04/07',remaining:5,status:'已核對'}},
+    monthlyHistory:[{month:'2026/11',contractMinutes:240}]};
+  for (const useMinutes of [true,false]) {
+    assert.equal(annualBalanceDays(row,'remaining',useMinutes),'5 天');
+    assert.equal(annualBalanceDays({...row,monthlyHistory:[]},'remaining',useMinutes),'待填約定工時');
+  }
+  assert.equal(annualBalanceDays({...row,type:'月薪'},'remaining',true),'2.5 天');
+});
+
 test('part-time annual leave requires enough confirmed minutes when the personal day basis is unavailable', () => {
   const row = {...gapRow, type:'非全職', attendance:{annual:0,other:0}};
   const partial = withMonthlyLeave({...row, monthlyHistory:history([leave('2026/11/11',1)], {特休:2})},period);
   assert.equal(partial.leaveIncomplete,true);
   assert.equal(partial.gap,null);
   const sufficient = withMonthlyLeave({...row, monthlyHistory:history([leave('2026/11/11',240)], {特休:0.5})},period);
-  assert.equal(sufficient.gap.seconds,21600);
+  assert.equal(sufficient.gap,null);
+  assert.equal(sufficient.leavePendingReason,'待填約定工時');
+});
+
+test('hourly leave uses the employee-month agreement and never credits a missing basis as eight hours', () => {
+  const row = {...gapRow, type:'時薪', leave:{asOf:'2026/11/30',start:'2026/01/01',entitlement:4800},
+    leaveRegister:{annual:{asOf:'2026/11/30',start:'2026/01/01',entitlement:10,status:'已核對'},records:[]}};
+  const evaluate = (minutes, entries, days) => withMonthlyLeave({...row, monthlyHistory:
+    [{...history(entries,days)[0], contractMinutes:minutes}]},period);
+  const verified=evaluate(240,[leave('2026/11/11',240)],{特休:1});
+  assert.equal(verified.monthlyHistory[0].annualDaySeconds,14400);
+  assert.equal(verified.appliedLeaveSeconds,14400);
+  assert.equal(verified.gap.seconds,21600);
+  const pending=evaluate(null,[leave('2026/11/11',480)],{特休:1});
+  assert.equal(pending.leavePendingReason,'待填約定工時');
+  assert.equal(pending.gap,null);
+  assert.equal(pending.appliedLeaveSeconds,null);
+  assert.deepEqual(pending.preLeaveGap,gapRow.gap);
+  const partial=evaluate(240,[leave('2026/11/11',120)],{特休:1});
+  assert.equal(partial.leavePendingReason,'請假時數待核對');
+  const excess=evaluate(240,[leave('2026/11/11',480)],{特休:1});
+  assert.equal(excess.leavePendingReason,'請假時數待核對');
+  assert.equal(excess.gap,null);
+  const other=evaluate(null,[leave('2026/11/11',120,'病假')],{特休:0,病假:0.25});
+  assert.equal(other.gap.seconds,28800);
+  assert.equal(evaluate(null,[],{特休:0}).gap.seconds,36000);
 });
 
 test('other leave in the attendance summary requires sufficient confirmed nonannual minutes within the report cutoff', () => {

@@ -149,6 +149,33 @@ for(const problem of ['foreign','duplicate','revoked']) test('monthly history re
   const r=await loadReport('test-only',config);assert.equal(r.historyStatus,'invalid');assert.equal(r.rows[0].monthlyHistory,undefined);
 });
 
+test('month-specific agreement is private to its employee and is never treated as leave taken',async t=>{
+  const f=leaveFixture('admin');
+  f.history.push(['小禾','2026/11','約定工時','特休','','2026/03/12','240','已核對'],
+    ['小晴','2026/11','約定工時','特休','','','','待填約定工時']);
+  responses(t,[{files:[administrator]}],f.month,null,f.register,f.history);
+  const report=await loadReport('test-only',config);
+  assert.equal(report.historyStatus,'ready');
+  const [first,second]=report.rows.map(row=>row.monthlyHistory.find(entry=>entry.month==='2026/11'));
+  assert.deepEqual([first.contractMinutes,second.contractMinutes],[240,null]);
+  assert.equal(first.entries.length,1);
+});
+
+for (const [label,start,minutes,status,duplicate] of [
+  ['missing date','','240','已核對'],['out of period','2026/12/01','240','已核對'],
+  ['missing positive minutes','2026/03/12','0','已核對'],['unconfirmed value','','480','待填約定工時'],
+  ['duplicate month','2026/03/12','240','已核對',true],
+]) test('invalid employee agreement: '+label,async t=>{
+  const f=leaveFixture();
+  const agreement=['小禾','2026/11','約定工時','特休','',start,minutes,status];
+  f.history.push(agreement);
+  if (duplicate) f.history.push(agreement);
+  responses(t,[{files:[{...employee,name:f.name}]}],f.month,null,f.register,f.history);
+  const report=await loadReport('test-only',config);
+  assert.equal(report.historyStatus,'invalid');
+  assert.equal(report.rows[0].monthlyHistory,undefined);
+});
+
 test('overview keys all leave and minutes by the verified monthly subjects',async t=>{
   const {month,register}=leaveFixture('admin');
   register.reverse(); register.unshift(register.pop());

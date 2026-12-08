@@ -310,29 +310,94 @@ async function main(role,width) {
     assert.doesNotMatch(await gap.innerText(),/已扣除請假/);
     assert.ok(await gap.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth));
 
-    // A matched 10-day / 2,400-minute entitlement establishes a four-hour annual leave day.
-    if (role === 'admin') month[5][month[4].indexOf('類型')] = '兼職';
-    else month.find(cells => cells[0] === '類型')[1] = '兼職';
-    const quotaCol = month[0].indexOf('本期特休額度（分鐘）');
-    month[1].splice(quotaCol, 3, 2400, 1200, 1200);
-    history.find(([who, when, kind, category]) =>
-      who === '小禾' && when === '2026/11' && kind === '月結' && category === '特休')[4] = '1';
-    history.push(['小禾','2026/11','登錄','特休','','2026/11/10','240','已登錄']);
-    await page.locator('#refresh').click();
-    if (role === 'admin') await report.getByRole('button',{name:'查看小禾的個人工時'}).click();
-    await gap.locator('.work-gap-note').getByText('已扣除請假',{exact:true}).waitFor();
+    // Keep the old 4,800-minute / 10-day quota: only the explicit agreement gives 4 hours.
+    if (role === 'admin') month[5][month[4].indexOf('類型')] = '時薪';
+    else month.find(cells => cells[0] === '類型')[1] = '時薪';
+    const monthlyTotal = category => history.find(cells =>
+      cells[0] === '小禾' && cells[1] === '2026/11' && cells[2] === '月結' && cells[3] === category);
+    const agreement = ['小禾','2026/11','約定工時','特休','','2026/03/12','240','已核對'];
+    const annualEntry = ['小禾','2026/11','登錄','特休','','2026/11/10','240','已登錄'];
+    monthlyTotal('特休')[4] = '1';
+    history.push(agreement, annualEntry);
+    async function captureHourly(target, view) {
+      if (!screenshots || ![390,820,1180].includes(width)) return;
+      const version = published ? 'published' : 'local';
+      await target.screenshot({path:join(tmpdir(), `hourly-${version}-${role}-${width}-${view}.png`)});
+    }
+    async function refreshHourlyReport(expectedOverviewGap, captureGap = false) {
+      await page.locator('#refresh').click();
+      if (role === 'admin') {
+        await report.getByRole('combobox',{name:'查看期間'}).selectOption('month');
+        const person = page.getByRole('button',{name:'查看小禾的個人工時'});
+        const row = report.getByRole('row').filter({has:person});
+        assert.match(await row.locator('[data-label="本月排班缺口"]').innerText(), expectedOverviewGap);
+        if (captureGap) await captureHourly(report,'gap');
+        await person.click();
+      }
+      await gap.waitFor();
+    }
+    async function openMonthlyLeave() {
+      await report.locator('.personal-leave summary').click();
+      await report.getByRole('button',{name:'查看每月假別'}).click();
+    }
+    const convertedAnnual = report.getByRole('button',{name:'查看特休逐日明細'}).locator('span').last();
+    await refreshHourlyReport(/^(?:約\s*)?1\s*小時\s*00\s*分$/,true);
     assert.match(await gap.locator('.work-gap-value').innerText(), /^(?:約 )?60\s*分鐘$/);
-    await report.locator('.personal-leave summary').click();
-    await report.getByRole('button',{name:'查看每月假別'}).click();
+    assert.equal(await gap.locator('.work-gap-note').innerText(),'已扣除請假');
+    if (role === 'employee') await captureHourly(report.locator('.work-summary'),'gap');
+    await openMonthlyLeave();
     await checkComparison('與月結相符',['1 天','4 小時','0 小時']);
-    assert.equal(await report.getByRole('button',{name:'查看特休逐日明細'}).locator('span').last().innerText(),'4 小時');
+    assert.equal(await convertedAnnual.innerText(),'4 小時');
     assert.match(await report.locator('.mh-summary .lv-sub').innerText(),/特休.*4 小時/);
+    await captureHourly(report,'month');
     await report.getByRole('button',{name:'上一個有紀錄的月份'}).click();
-    await checkComparison('待核對',['9 天','4 小時','待核對']);
-    assert.equal(await report.getByRole('button',{name:'查看特休逐日明細'}).locator('span').last().innerText(),'待核對');
+    const pendingAgreement = '待填約定工時';
+    await checkComparison(pendingAgreement,['9 天','4 小時',pendingAgreement]);
+    assert.equal(await convertedAnnual.innerText(),pendingAgreement);
     await report.getByRole('button',{name:'查看公喪假逐日明細'}).click();
     await checkComparison('待核對',['0.125 天','1 小時 1 分 30 秒','多 1 分 30 秒']);
     await layout();
+
+    async function checkMissingAgreement() {
+      await refreshHourlyReport(/待填約定工時[\s\S]*未扣請假[：:][\s約]*5\s*小時\s*0+\s*分/);
+      assert.equal(await gap.locator('.work-gap-value').innerText(),pendingAgreement);
+      assert.match(await gap.locator('.work-gap-note').innerText(),/未扣請假[：:][\s約]*300\s*分鐘/);
+      await openMonthlyLeave();
+      await checkComparison(pendingAgreement,['1 天','4 小時',pendingAgreement]);
+      assert.equal(await convertedAnnual.innerText(),pendingAgreement);
+      assert.match(await report.locator('.mh-detail').innerText(),/2026\/11\/10\s+4 小時/);
+      await layout();
+    }
+    // Clearing the agreement must override the same legacy quota and preserve the actual log.
+    agreement.splice(5,3,'','',pendingAgreement);
+    await checkMissingAgreement();
+
+    monthlyTotal('特休')[4] = '0';
+    history.splice(history.indexOf(annualEntry),1);
+    await refreshHourlyReport(/^(?:約\s*)?5\s*小時\s*00\s*分$/);
+    assert.match(await gap.locator('.work-gap-value').innerText(),/^(?:約 )?300\s*分鐘$/);
+    await openMonthlyLeave();
+    await checkComparison('月結 0 天',['0 天','無紀錄','—']);
+    assert.equal(await convertedAnnual.innerText(),'0 小時');
+
+    monthlyTotal('公喪假')[4] = '0.125';
+    const otherEntry = ['小禾','2026/11','登錄','公喪假','','2026/11/12','60','已登錄'];
+    history.push(otherEntry);
+    await refreshHourlyReport(/^(?:約\s*)?4\s*小時\s*00\s*分$/);
+    assert.match(await gap.locator('.work-gap-value').innerText(),/^(?:約 )?240\s*分鐘$/);
+    assert.equal(await gap.locator('.work-gap-note').innerText(),'已扣除請假');
+
+    // Entitlement snapshots alone do not establish this month's daily agreement.
+    monthlyTotal('公喪假')[4] = '0';
+    monthlyTotal('特休')[4] = '1';
+    history.splice(history.indexOf(agreement),1);
+    history.splice(history.indexOf(otherEntry),1,annualEntry);
+    for (const [type, quotaMinutes, usedMinutes] of [['兼職',2400,1200],['時薪',4800,2400]]) {
+      if (role === 'admin') month[5][month[4].indexOf('類型')] = type;
+      else month.find(cells => cells[0] === '類型')[1] = type;
+      month[1].splice(month[0].indexOf('本期特休額度（分鐘）'),3,quotaMinutes,usedMinutes,quotaMinutes-usedMinutes);
+      await checkMissingAgreement();
+    }
     await page.getByRole('button',{name:'登出',exact:true}).click();
     assert.equal(await report.textContent(),'');
     console.log(role,width+'px OK');

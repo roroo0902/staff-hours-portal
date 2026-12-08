@@ -1,4 +1,4 @@
-import { reportCategories, monthlyCategories } from './leave-categories.mjs?v=statutory-leave-1';
+import { reportCategories, monthlyCategories } from './leave-categories.mjs?v=hourly-agreement-1';
 
 const prefix = '診所月累計工時查詢・';
 const overview = prefix + '全員總覽';
@@ -386,6 +386,14 @@ export function attachMonthlyHistory(report, values) {
     if (kind==='月結') {
       if (!monthlyCategories.includes(category) || Object.hasOwn(record.days,category) || when || minutes || status) invalid();
       record.days[category]=registerNumber(days);
+    } else if (kind==='約定工時') {
+      if (category!=='特休' || days || Object.hasOwn(record,'contractMinutes')) invalid();
+      const start = when ? reportDate(when) : '';
+      const amount = registerNumber(minutes);
+      if (status==='已核對') {
+        if (!start || start.slice(0,7)>month || !(amount>0 && amount<=1440)) invalid();
+      } else if (status!=='待填約定工時' || amount!==null) invalid();
+      record.contractMinutes = amount;
     } else if (kind==='登錄') {
       const confirmedOther = category === '其他假期' && status === '已登錄（可抵扣）';
       if ((!monthlyCategories.includes(category) && category!=='假別待核') || days ||

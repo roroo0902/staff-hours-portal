@@ -1,9 +1,9 @@
 import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
 import { config } from './portal-config.mjs?v=manager-reader-2&schedule=1';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=leave-basis-1';
+import { renderDashboard } from './hours-dashboard.mjs?v=hourly-agreement-1';
 import { createScheduleDrive } from './schedule-drive.mjs?v=review-fixes-1';
-import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=daily-attendance-1';
+import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=hourly-agreement-1';
 
 const notice = document.getElementById('notice');
 const report = document.getElementById('report');

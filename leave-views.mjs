@@ -1,5 +1,5 @@
 import { leaveGuide } from './leave-guide.mjs';
-import { applicationTypes, ambiguousLabels, monthlyCategories, eightHourDays } from './leave-categories.mjs?v=statutory-leave-1';
+import { applicationTypes, ambiguousLabels, monthlyCategories, annualBalanceDays } from './leave-categories.mjs?v=hourly-agreement-1';
 const dayFormat = new Intl.NumberFormat('zh-TW', {maximumFractionDigits: 5});
 
 function el(tag, text, className) {
@@ -43,7 +43,7 @@ function annualBlock(row, personal) {
   head.append(el('strong', personal ? '剩餘特休' : '特休'));
   const useMinutes = old && (!annual || old.asOf === annual.asOf);
   const source = useMinutes ? old : annual;
-  const amount = key => useMinutes ? eightHourDays(old[key]) : days(annual?.[key]);
+  const amount = key => annualBalanceDays(row, key, useMinutes);
   const number = annual || old ? amount('remaining') : '尚未同步';
   const balance = el('strong', (personal || number === '尚未同步' || number.includes('待') ? '' : '剩 ') + number, personal ? 'lv-number' : 'lv-balance');
   const summary = personal ? el('div', null, 'lv-allowance') : card;
@@ -166,7 +166,11 @@ function monthlyComparison(record, category, entries) {
   const logged = entries.reduce((sum, entry) => sum + (entry.minutes ?? 0), 0);
   let state = '待核對';
   let difference = '待核對';
-  if (daysUsed == null) {
+  const missingAgreement = category === '特休' && record.annualDaySeconds == null &&
+    (daysUsed > 0 || entries.some(entry => entry.minutes !== 0));
+  if (missingAgreement) {
+    state = difference = '待填約定工時';
+  } else if (daysUsed == null) {
     state = '尚無月結資料';
     difference = '—';
   } else if (!incomplete && !unclassified) {
@@ -180,7 +184,7 @@ function monthlyComparison(record, category, entries) {
     }
   }
   const heading = el('div', null, 'mh-compare-title');
-  const tone = state === '與月結相符' ? 'mh-match' : ['待核對', '缺逐日紀錄'].includes(state) ? 'mh-review' : 'mh-neutral';
+  const tone = state === '與月結相符' ? 'mh-match' : ['待核對', '缺逐日紀錄', '待填約定工時'].includes(state) ? 'mh-review' : 'mh-neutral';
   heading.append(el('h4', category + '核對'), el('span', state, 'mh-status ' + tone));
   const totals = el('dl', null, 'mh-metrics');
   const loggedLabel = !entries.length ? '無紀錄' : incomplete ? '待核對' : durationLabel(Math.round(logged * 60));
@@ -235,7 +239,7 @@ function monthlyRecords(history) {
       }
       b.setAttribute('aria-label','查看'+category+'逐日明細'); b.setAttribute('aria-pressed',String(category===active));
       const seconds = monthlyLeaveSeconds(record, category);
-      const converted = d == null ? '—' : seconds == null ? '待核對' : dayFormat.format(seconds / 3600) + ' 小時';
+      const converted = d == null ? '—' : seconds == null ? '待填約定工時' : dayFormat.format(seconds / 3600) + ' 小時';
       b.append(el('span',category),el('span',d==null?'未填':days(d)),el('span',converted));
       b.onclick=()=>{active=category;render();itemsFocus(category);};
       items.append(b);
@@ -259,8 +263,8 @@ function monthlyRecords(history) {
       detail.append(list);
     } else detail.append(el('p','目前沒有逐日登錄。','lv-sub'));
     const annualSeconds = record.annualDaySeconds;
-    const basisNote = annualSeconds == null ? '特休每日約定工時待核對。其他假別 1 天折算 8 小時。'
-      : annualSeconds === 8 * 3600 ? '1 天折算 8 小時。'
+    const basisNote = annualSeconds == null ? '特休：待填約定工時。其他假別 1 天折算 8 小時。'
+      : annualSeconds === 8 * 3600 && !record.contractMinutes ? '1 天折算 8 小時。'
       : '特休 1 天折算 ' + dayFormat.format(annualSeconds / 3600) + ' 小時。其他假別 1 天折算 8 小時。';
     items.append(el('p',basisNote,'lv-sub'));
     columns.replaceChildren(items,detail);

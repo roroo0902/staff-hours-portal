@@ -1,6 +1,6 @@
-import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-basis-1';
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=hourly-agreement-1';
 import { createScheduleImport } from './schedule-import.mjs?v=review-fixes-1';
-import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
+import { annualBalanceDays, isCreditableLeave, usesPersonalLeaveDay } from './leave-categories.mjs?v=hourly-agreement-1';
 
 const numeric = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 const numericPercent = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 1 });
@@ -213,19 +213,11 @@ function recordedLeaveCategory(category) {
   return category === '特別休假' ? '特休' : category;
 }
 
-function annualDaySeconds(row, month, cutoff) {
-  if (!/非全職|兼職|部分工時|部份工時|工讀|\bPT\b/i.test(row.type)) return displayedLeaveDaySeconds;
-  const minutes = row.leave;
-  const days = row.leaveRegister?.annual;
-  if (!cutoff?.startsWith(month + '/') || days?.status !== '已核對' || minutes?.asOf !== days.asOf ||
-      !days.asOf?.startsWith(month + '/') || days.asOf < cutoff ||
-      !days.start || days.start > month + '/01' || minutes?.start !== days.start ||
-      !Number.isSafeInteger(minutes?.entitlement) || minutes.entitlement <= 0 ||
-      !known(days.entitlement) || days.entitlement <= 0) return null;
-  // Both snapshots originate from the same entitlement. The minutes snapshot
-  // converts the allotted days using the employee's agreed daily hours.
-  const seconds = minutes.entitlement * 60 / days.entitlement;
-  return seconds <= displayedLeaveDaySeconds ? seconds : null;
+function annualDaySeconds(row, record) {
+  if (record && Object.hasOwn(record,'contractMinutes')) {
+    return record.contractMinutes == null ? null : record.contractMinutes * 60;
+  }
+  return usesPersonalLeaveDay(row.type) ? null : displayedLeaveDaySeconds;
 }
 
 function missingMonthlyLeave(daysByCategory, recordedSeconds, secondsPerAnnualDay) {
@@ -289,7 +281,7 @@ export function withMonthlyLeave(row, period) {
   const month = match?.[1], cutoff = match?.[2];
   const withinMonth = month && cutoff.startsWith(month + '/');
   const monthlyHistory = row.monthlyHistory?.map(record => ({...record,
-    annualDaySeconds: annualDaySeconds(row, record.month, withinMonth ? cutoff : null),
+    annualDaySeconds: annualDaySeconds(row, record),
   }));
   const history = withinMonth && monthlyHistory?.find(record => record.month === month);
   const register = row.leaveRegister;
@@ -307,10 +299,12 @@ export function withMonthlyLeave(row, period) {
 
   const recordedSeconds = new Map();
   let annualLeaveSeconds = 0;
+  let hasAnnualEntry = false;
   let leaveSeconds = 0;
   for (const entry of entries ?? []) {
     if (entry.date && (entry.end || entry.date) < month + '/01') continue;
     const inReport = !entry.date || entry.date <= cutoff;
+    if (inReport && recordedLeaveCategory(entry.category) === '特休' && entry.minutes !== 0) hasAnnualEntry = true;
     if (!confirmedDailyLeave(entry)) {
       if (inReport) incomplete = true;
       continue;
@@ -326,14 +320,17 @@ export function withMonthlyLeave(row, period) {
     }
   }
 
+  let missingAgreement = false;
+  const annualSecondsPerDay = annualDaySeconds(row, history);
   if (withinMonth) {
     // Attendance counts leave on unworked days only, through this report's cutoff.
     // Its 8-hour day provides separate lower bounds for annual and other leave.
     const attendanceAnnualSeconds = Math.round((row.attendance?.annual ?? 0) * displayedLeaveDaySeconds);
     const attendanceOtherSeconds = Math.round((row.attendance?.other ?? 0) * displayedLeaveDaySeconds);
-    // Eight hours is the conservative threshold when the personal basis is unknown.
-    // Deductions below still use only confirmed daily seconds.
-    incomplete ||= missingMonthlyLeave(history?.days, recordedSeconds, history?.annualDaySeconds ?? displayedLeaveDaySeconds) ||
+    missingAgreement = annualSecondsPerDay === null && (history?.days?.特休 > 0 || hasAnnualEntry || attendanceAnnualSeconds > 0);
+    const annualMismatch = history?.contractMinutes > 0 && known(history.days?.特休) &&
+      Math.round(history.days.特休 * annualSecondsPerDay) !== (recordedSeconds.get('特休') ?? 0);
+    incomplete ||= missingAgreement || annualMismatch || missingMonthlyLeave(history?.days, recordedSeconds, annualSecondsPerDay) ||
       attendanceAnnualSeconds > annualLeaveSeconds ||
       attendanceOtherSeconds > leaveSeconds - annualLeaveSeconds;
   }
@@ -361,7 +358,8 @@ export function withMonthlyLeave(row, period) {
     return { ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through) };
   });
   return { ...row, monthlyHistory, weeks, gap, preLeaveGap, leaveSeconds: entries ? leaveSeconds : null,
-    appliedLeaveSeconds, leaveIncomplete: incomplete };
+    appliedLeaveSeconds, leaveIncomplete: incomplete,
+    annualSecondsPerDay, leavePendingReason: incomplete ? (missingAgreement ? '待填約定工時' : pendingLeaveTime) : '' };
 }
 
 const attendanceCategories = [
@@ -469,7 +467,7 @@ function monthlyCard(row, overtime, stage) {
   const gapValue = node('p', null, 'work-gap-value');
   gap.append(node('h3', '本月排班缺口'), gapValue);
   if (row.leaveIncomplete) {
-    gapValue.append(node('strong', pendingLeaveTime, 'work-gap-pending'));
+    gapValue.append(node('strong', row.leavePendingReason, 'work-gap-pending'));
     const beforeLeave = gapMinutes(row.preLeaveGap);
     if (beforeLeave !== null) gap.append(node('p', '未扣請假：' + beforeLeave + ' 分鐘', 'work-gap-note'));
   } else {
@@ -579,8 +577,9 @@ function monthlyDetails(row, data) {
   return details;
 }
 
-function leaveAmount(minutes) {
-  return node('span', eightHourDays(minutes), Number.isSafeInteger(minutes) ? 'leave-days' : 'state-tag');
+function leaveAmount(row, key) {
+  const amount = annualBalanceDays(row, key, true);
+  return node('span', amount, amount.endsWith(' 天') ? 'leave-days' : 'state-tag');
 }
 
 function leaveSettlement(date) {
@@ -595,7 +594,8 @@ function leaveFact(label, value) {
   return pair;
 }
 
-function personalLeave(leave, on, openHistory) {
+function personalLeave(row, on, openHistory) {
+  const leave = row.leave;
   const card = node('details', null, 'work-disclosure personal-leave');
   const head = node('summary', '我的特休');
   card.append(head);
@@ -606,13 +606,13 @@ function personalLeave(leave, on, openHistory) {
   head.append(node('small', leaveSettlement(leave.asOf)));
   const summary = node('div', null, 'leave-summary');
   const balances = node('dl', null, 'leave-balances');
-  balances.append(leaveFact('剩餘可休', leaveAmount(leave.remaining)), leaveFact('到期日', leave.expires || '—'));
+  balances.append(leaveFact('剩餘可休', leaveAmount(row, 'remaining')), leaveFact('到期日', leave.expires || '—'));
   const toggle = button('查看特休明細', 'leave-toggle');
   const facts = node('dl', null, 'leave-facts report-facts');
   facts.id = 'personal-leave-facts';
   facts.hidden = true;
-  facts.append(leaveFact('本期起日', leave.start || '—'), leaveFact('本期額度', leaveAmount(leave.entitlement)),
-    leaveFact('已休', leaveAmount(leave.used)));
+  facts.append(leaveFact('本期起日', leave.start || '—'), leaveFact('本期額度', leaveAmount(row, 'entitlement')),
+    leaveFact('已休', leaveAmount(row, 'used')));
   toggle.setAttribute('aria-controls', facts.id);
   toggle.setAttribute('aria-expanded', 'false');
   on(toggle, 'click', () => {
@@ -735,7 +735,7 @@ export function renderDashboard(host, data, isActive, schedule) {
       if (!row.dailyAttendance?.length) add(missingDailyMessage(data));
       if (!items.length && (row.hoursUnderReview || /待核對/.test(row.status))) add(row.status?.includes('待核對') ? row.status : '月報工時待核對');
       if (row.leaveIncomplete) {
-        const link = button(pendingLeaveTime, 'review-item');
+        const link = button(row.leavePendingReason, 'review-item');
         on(link, 'click', () => {
           personal(row, selected);
           const card = page.querySelector('.work-gap');
@@ -843,7 +843,7 @@ export function renderDashboard(host, data, isActive, schedule) {
           const pendingWeek = prefix === '本週' && week && !week.future && weeklyBadge(entry)[0] === 'pending';
           const gap = durationCell(gapTime, prefix + '排班缺口', 'gap-cell', pendingWeek ? '待核對' : absent);
           if (prefix === '本月' && entry.leaveIncomplete) {
-            gap.replaceChildren(node('strong', pendingLeaveTime, 'work-gap-pending'));
+            gap.replaceChildren(node('strong', entry.leavePendingReason, 'work-gap-pending'));
             if (entry.preLeaveGap) {
               gap.append(node('br'), node('small', '未扣請假：' + gapDurationText(entry.preLeaveGap), 'work-gap-note'));
             }
@@ -993,7 +993,7 @@ export function renderDashboard(host, data, isActive, schedule) {
       return control;
     }
     const disclosures = node('div', null, 'work-disclosures');
-    disclosures.append(monthlyDetails(row, data), personalLeave(row.leave, on, () => {
+    disclosures.append(monthlyDetails(row, data), personalLeave(row, on, () => {
       overviewMode='leave';
       openPerson(row);
     }));

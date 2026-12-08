@@ -136,6 +136,8 @@ test('part-time annual leave can reconcile to a shorter day when the matching en
     leave:{asOf:'2026/11/30',start:'2026/01/01',entitlement:1680},
     leaveRegister:{annual:{asOf:'2026/11/30',start:'2026/01/01',entitlement:7,status:'已核對'},records:[]}};
   assert.equal(withMonthlyLeave(row,period).gap.seconds,21600);
+  const outsideSupportedDay = {...row, leave:{...row.leave, entitlement:4200}};
+  assert.equal(withMonthlyLeave(outsideSupportedDay,period).monthlyHistory[0].annualDaySeconds,null);
   const mismatched = {...row, leave:{...row.leave, asOf:'2026/10/31'}};
   assert.equal(withMonthlyLeave(mismatched,period).gap,null);
   const conflicting = withMonthlyLeave({...row, attendance:{annual:1}},period);

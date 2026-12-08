@@ -1,4 +1,4 @@
-// Run with node. Local source and synthetic Google responses only; there is no live sign-in.
+// Use --published to read the deployed static files. Google responses always use test fixtures.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -15,6 +15,7 @@ catch { ({chromium} = require(join(homedir(), '.cache/codex-runtimes/codex-prima
 const browser = await chromium.launch({channel:'chrome',executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,headless:true});
 const origin = 'https://portal.example';
 const source = new URL('../', import.meta.url);
+const published = process.argv.includes('--published') ? new URL('https://roroo0902.github.io/staff-hours-portal/') : null;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const owner = 'anonymous-owner', overview = 'anonymous-overview';
 const config = {clientId:'anonymous-fixture',issuerFingerprint:hash(owner),adminFileFingerprint:hash(overview)};
@@ -57,6 +58,14 @@ async function main(role,width) {
       if (url.origin === origin) {
         if (url.pathname === '/portal-config.mjs') return route.fulfill({contentType:'text/javascript',body:'export const config='+JSON.stringify(config)});
         if (!/^\/(?:|[\w-]+\.(?:html|mjs|css)|assets\/(?:game\/)?[\w.-]+)$/.test(url.pathname)) return route.abort();
+        if (published) {
+          const asset = new URL(url.pathname.slice(1) + url.search, published);
+          const response = await context.request.get(asset.href,{maxRedirects:0});
+          try {
+            assert.ok(response.ok(), 'Could not read published asset ' + asset.pathname);
+            return await route.fulfill({response});
+          } finally { await response.dispose(); }
+        }
         const file = fileURLToPath(new URL(url.pathname.slice(1) || 'index.html',source));
         return route.fulfill({path:file, ...(file.endsWith('.mjs') ? {contentType:'text/javascript'} : {})});
       }
@@ -300,6 +309,30 @@ async function main(role,width) {
     assert.match(await gap.locator('.work-gap-note').innerText(),/未扣請假[：:][\s約]*300\s*分鐘/);
     assert.doesNotMatch(await gap.innerText(),/已扣除請假/);
     assert.ok(await gap.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth));
+
+    // A matched 10-day / 2,400-minute entitlement establishes a four-hour annual leave day.
+    if (role === 'admin') month[5][month[4].indexOf('類型')] = '兼職';
+    else month.find(cells => cells[0] === '類型')[1] = '兼職';
+    const quotaCol = month[0].indexOf('本期特休額度（分鐘）');
+    month[1].splice(quotaCol, 3, 2400, 1200, 1200);
+    history.find(([who, when, kind, category]) =>
+      who === '小禾' && when === '2026/11' && kind === '月結' && category === '特休')[4] = '1';
+    history.push(['小禾','2026/11','登錄','特休','','2026/11/10','240','已登錄']);
+    await page.locator('#refresh').click();
+    if (role === 'admin') await report.getByRole('button',{name:'查看小禾的個人工時'}).click();
+    await gap.locator('.work-gap-note').getByText('已扣除請假',{exact:true}).waitFor();
+    assert.match(await gap.locator('.work-gap-value').innerText(), /^(?:約 )?60\s*分鐘$/);
+    await report.locator('.personal-leave summary').click();
+    await report.getByRole('button',{name:'查看每月假別'}).click();
+    await checkComparison('與月結相符',['1 天','4 小時','0 小時']);
+    assert.equal(await report.getByRole('button',{name:'查看特休逐日明細'}).locator('span').last().innerText(),'4 小時');
+    assert.match(await report.locator('.mh-summary .lv-sub').innerText(),/特休.*4 小時/);
+    await report.getByRole('button',{name:'上一個有紀錄的月份'}).click();
+    await checkComparison('待核對',['9 天','4 小時','待核對']);
+    assert.equal(await report.getByRole('button',{name:'查看特休逐日明細'}).locator('span').last().innerText(),'待核對');
+    await report.getByRole('button',{name:'查看公喪假逐日明細'}).click();
+    await checkComparison('待核對',['0.125 天','1 小時 1 分 30 秒','多 1 分 30 秒']);
+    await layout();
     await page.getByRole('button',{name:'登出',exact:true}).click();
     assert.equal(await report.textContent(),'');
     console.log(role,width+'px OK');

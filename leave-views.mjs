@@ -151,8 +151,16 @@ export function durationLabel(seconds) {
   return [hours && hours + ' 小時', mins && mins + ' 分', secs && secs + ' 秒'].filter(Boolean).join(' ') || '0 小時';
 }
 
+function monthlyLeaveSeconds(record, category) {
+  const daysUsed = record.days[category];
+  const secondsPerDay = category === '特休' ? record.annualDaySeconds : 8 * 3600;
+  if (daysUsed === 0) return 0;
+  return daysUsed == null || secondsPerDay == null ? null : Math.round(daysUsed * secondsPerDay);
+}
+
 function monthlyComparison(record, category, entries) {
   const daysUsed = record.days[category];
+  const expectedSeconds = monthlyLeaveSeconds(record, category);
   const incomplete = entries.some(entry => entry.minutes == null || entry.status === '待核對');
   const unclassified = record.entries.some(entry => entry.category === '假別待核');
   const logged = entries.reduce((sum, entry) => sum + (entry.minutes ?? 0), 0);
@@ -162,14 +170,13 @@ function monthlyComparison(record, category, entries) {
     state = '尚無月結資料';
     difference = '—';
   } else if (!incomplete && !unclassified) {
-    if (entries.length) {
-      const delta = logged - daysUsed * 480;
-      const seconds = Math.round(Math.abs(delta) * 60);
-      difference = seconds ? (delta < 0 ? '少 ' : '多 ') + durationLabel(seconds) : '0 小時';
-      if (!seconds) state = '與月結相符';
-    } else {
+    if (!entries.length) {
       state = daysUsed === 0 ? '月結 0 天' : '缺逐日紀錄';
       difference = '—';
+    } else if (expectedSeconds !== null) {
+      const delta = Math.round(logged * 60) - expectedSeconds;
+      difference = delta ? (delta < 0 ? '少 ' : '多 ') + durationLabel(Math.abs(delta)) : '0 小時';
+      if (!delta) state = '與月結相符';
     }
   }
   const heading = el('div', null, 'mh-compare-title');
@@ -227,7 +234,9 @@ function monthlyRecords(history) {
         if (!expanded && category !== active) b.classList.add('mh-secondary');
       }
       b.setAttribute('aria-label','查看'+category+'逐日明細'); b.setAttribute('aria-pressed',String(category===active));
-      b.append(el('span',category),el('span',d==null?'未填':days(d)),el('span',d==null?'—':dayFormat.format(d*8)+' 小時'));
+      const seconds = monthlyLeaveSeconds(record, category);
+      const converted = d == null ? '—' : seconds == null ? '待核對' : dayFormat.format(seconds / 3600) + ' 小時';
+      b.append(el('span',category),el('span',d==null?'未填':days(d)),el('span',converted));
       b.onclick=()=>{active=category;render();itemsFocus(category);};
       items.append(b);
     }
@@ -249,7 +258,11 @@ function monthlyRecords(history) {
       }
       detail.append(list);
     } else detail.append(el('p','目前沒有逐日登錄。','lv-sub'));
-    items.append(el('p','1 天折算 8 小時。','lv-sub'));
+    const annualSeconds = record.annualDaySeconds;
+    const basisNote = annualSeconds == null ? '特休每日約定工時待核對。其他假別 1 天折算 8 小時。'
+      : annualSeconds === 8 * 3600 ? '1 天折算 8 小時。'
+      : '特休 1 天折算 ' + dayFormat.format(annualSeconds / 3600) + ' 小時。其他假別 1 天折算 8 小時。';
+    items.append(el('p',basisNote,'lv-sub'));
     columns.replaceChildren(items,detail);
   }
   function itemsFocus(category) {

@@ -1,4 +1,4 @@
-import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-guide-1';
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=leave-basis-1';
 import { createScheduleImport } from './schedule-import.mjs?v=review-fixes-1';
 import { eightHourDays, isCreditableLeave } from './leave-categories.mjs?v=statutory-leave-1';
 
@@ -214,18 +214,18 @@ function recordedLeaveCategory(category) {
 }
 
 function annualDaySeconds(row, month, cutoff) {
+  if (!/非全職|兼職|部分工時|部份工時|工讀|\bPT\b/i.test(row.type)) return displayedLeaveDaySeconds;
   const minutes = row.leave;
   const days = row.leaveRegister?.annual;
-  if (!/非全職|兼職|部分工時|部份工時|工讀|\bPT\b/i.test(row.type) ||
-      days?.status !== '已核對' || minutes?.asOf !== days.asOf ||
+  if (!cutoff?.startsWith(month + '/') || days?.status !== '已核對' || minutes?.asOf !== days.asOf ||
       !days.asOf?.startsWith(month + '/') || days.asOf < cutoff ||
       !days.start || days.start > month + '/01' || minutes?.start !== days.start ||
       !Number.isSafeInteger(minutes?.entitlement) || minutes.entitlement <= 0 ||
-      !known(days.entitlement) || days.entitlement <= 0) return displayedLeaveDaySeconds;
+      !known(days.entitlement) || days.entitlement <= 0) return null;
   // Both snapshots originate from the same entitlement. The minutes snapshot
   // converts the allotted days using the employee's agreed daily hours.
   const seconds = minutes.entitlement * 60 / days.entitlement;
-  return seconds <= displayedLeaveDaySeconds ? seconds : displayedLeaveDaySeconds;
+  return seconds <= displayedLeaveDaySeconds ? seconds : null;
 }
 
 function missingMonthlyLeave(daysByCategory, recordedSeconds, secondsPerAnnualDay) {
@@ -288,7 +288,10 @@ export function withMonthlyLeave(row, period) {
   const match = /^(\d{4}\/\d{2})\/01\s*～\s*(\d{4}\/\d{2}\/\d{2})$/.exec(period);
   const month = match?.[1], cutoff = match?.[2];
   const withinMonth = month && cutoff.startsWith(month + '/');
-  const history = withinMonth && row.monthlyHistory?.find(record => record.month === month);
+  const monthlyHistory = row.monthlyHistory?.map(record => ({...record,
+    annualDaySeconds: annualDaySeconds(row, record.month, withinMonth ? cutoff : null),
+  }));
+  const history = withinMonth && monthlyHistory?.find(record => record.month === month);
   const register = row.leaveRegister;
   const asOf = register?.annual?.asOf;
   let entries;
@@ -328,7 +331,9 @@ export function withMonthlyLeave(row, period) {
     // Its 8-hour day provides separate lower bounds for annual and other leave.
     const attendanceAnnualSeconds = Math.round((row.attendance?.annual ?? 0) * displayedLeaveDaySeconds);
     const attendanceOtherSeconds = Math.round((row.attendance?.other ?? 0) * displayedLeaveDaySeconds);
-    incomplete ||= missingMonthlyLeave(history?.days, recordedSeconds, annualDaySeconds(row, month, cutoff)) ||
+    // Eight hours is the conservative threshold when the personal basis is unknown.
+    // Deductions below still use only confirmed daily seconds.
+    incomplete ||= missingMonthlyLeave(history?.days, recordedSeconds, history?.annualDaySeconds ?? displayedLeaveDaySeconds) ||
       attendanceAnnualSeconds > annualLeaveSeconds ||
       attendanceOtherSeconds > leaveSeconds - annualLeaveSeconds;
   }
@@ -355,7 +360,7 @@ export function withMonthlyLeave(row, period) {
     }
     return { ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through) };
   });
-  return { ...row, weeks, gap, preLeaveGap, leaveSeconds: entries ? leaveSeconds : null,
+  return { ...row, monthlyHistory, weeks, gap, preLeaveGap, leaveSeconds: entries ? leaveSeconds : null,
     appliedLeaveSeconds, leaveIncomplete: incomplete };
 }
 

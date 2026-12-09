@@ -86,6 +86,7 @@ function dayEntry(item) {
 
 function entryGroup(category, entries, caseId) {
   const group = el('details', null, 'lv-item lv-disclosure');
+  group.dataset.disclosure = JSON.stringify([category,caseId]);
   const summary = el('summary');
   summary.append(el('strong', category), el('span', (caseId ? '' : '登錄 ') + entries.length + ' 筆', 'lv-count'));
   if (entries.some(row => row.status.startsWith('待') || ambiguousLabels.has(row.category))) summary.append(el('span', '待核對', 'lv-state'));
@@ -114,6 +115,7 @@ function caseBlock(item, entries) {
   if (entries.length) card.append(entryGroup('登錄明細', entries, item.id));
   else if (item.id) {
     const more = el('details', null, 'lv-disclosure');
+    more.dataset.disclosure = JSON.stringify([item.category,item.id]);
     more.append(el('summary', '查看案件編號'), el('p', item.id, 'lv-sub'));
     card.append(more);
   }
@@ -196,7 +198,7 @@ function monthlyComparison(record, category, entries) {
   return [heading, totals];
 }
 
-function monthlyRecords(history) {
+function monthlyRecords(history, state) {
   const section=el('section',null,'mh-history');
   const toolbar = el('div', null, 'mh-month');
   const label = el('label', '查詢月份'), select = el('select');
@@ -210,13 +212,14 @@ function monthlyRecords(history) {
     const [year,m]=month.split('/');
     const option=el('option',year+' 年 '+Number(m)+' 月'); option.value=month; select.append(option);
   }
+  if (history.some(record => record.month === state.month)) select.value = state.month;
   toolbar.append(label, previous, select, next);
   const comparison = el('section', null, 'mh-compare');
   comparison.setAttribute('aria-live', 'polite');
   comparison.setAttribute('aria-atomic', 'true');
   const columns=el('div',null,'mh-columns');
   section.append(toolbar,comparison,columns);
-  let active='特休', expanded=false;
+  let active=state.category ?? '特休', expanded=state.expanded ?? false;
   function render() {
     const index = select.selectedIndex;
     const record = history[index];
@@ -228,6 +231,7 @@ function monthlyRecords(history) {
     head.append(...['假別','月結天數','折算時數'].map(t=>el('span',t))); items.append(head);
     const categories=record.entries.some(e=>e.category==='假別待核')?[...monthlyCategories,'假別待核']:monthlyCategories;
     if (!categories.includes(active)) active = '特休';
+    Object.assign(state, {month:record.month, category:active, expanded});
     const entries = record.entries.filter(e => e.category === active);
     comparison.replaceChildren(...monthlyComparison(record, active, entries));
     let other=0;
@@ -285,7 +289,7 @@ function monthlyRecords(history) {
   return section;
 }
 
-export function personalLeaveView(row, status, historyStatus) {
+export function personalLeaveView(row, status, historyStatus, state = {}) {
   const view = el('div', null, 'dashboard-body lv-body');
   const heading = el('div', null, 'lv-heading');
   const asOf = row.leaveRegister?.annual ? row.leaveRegister.annual.asOf : row.leave?.asOf;
@@ -299,10 +303,11 @@ export function personalLeaveView(row, status, historyStatus) {
   monthly.type=cases.type='button';
   let historyPanel;
   function showMonthly(show) {
+    state.monthly = show;
     monthly.setAttribute('aria-pressed',String(show)); cases.setAttribute('aria-pressed',String(!show));
     if (show) {
       const empty=historyStatus==='invalid'?'每月紀錄待核對。':historyStatus==='unavailable'?'目前無法讀取每月紀錄。':'尚無每月紀錄。';
-      historyPanel ??= history.length ? monthlyRecords(history) : el('p', empty, 'lv-empty');
+      historyPanel ??= history.length ? monthlyRecords(history, state) : el('p', empty, 'lv-empty');
       content.replaceChildren(historyPanel);
     } else {
       const blocks=registeredBlocks(row);
@@ -310,7 +315,7 @@ export function personalLeaveView(row, status, historyStatus) {
     }
   }
   monthly.onclick=()=>showMonthly(true); cases.onclick=()=>showMonthly(false);
-  tabs.append(monthly,cases); view.append(tabs,content); showMonthly(history.length>0);
+  tabs.append(monthly,cases); view.append(tabs,content); showMonthly(state.monthly ?? history.length>0);
   const options = el('details', null, 'lv-options lv-disclosure');
   options.append(el('summary', '其他可申請假別'), el('p', '以下為法定通則。部分工時依適用規定及約定工時計算；如有更優的勞動條件，依較優條件辦理。', 'lv-sub'));
   for (const name of applicationTypes) {

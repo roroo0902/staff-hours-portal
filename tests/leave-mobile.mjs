@@ -6,6 +6,7 @@ import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {leaveFixture} from './leave-fixture.mjs';
+import {checkAutoRefresh} from './check-auto-refresh.mjs';
 import {applicationTypes} from '../leave-categories.mjs';
 
 const require = createRequire(import.meta.url);
@@ -20,6 +21,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const owner = 'anonymous-owner', overview = 'anonymous-overview';
 const config = {clientId:'anonymous-fixture',issuerFingerprint:hash(owner),adminFileFingerprint:hash(overview)};
 const screenshots = process.argv.includes('--screenshots');
+const autoRefresh = process.argv.includes('--auto-refresh');
 
 async function main(role,width) {
   const context = await browser.newContext({viewport:{width,height:844},deviceScaleFactor:2,serviceWorkers:'block'});
@@ -52,6 +54,7 @@ async function main(role,width) {
     history.push(['小禾','2026/11','登錄','公喪假','','2026/11/02','480','已登錄']);
     const id = role === 'admin' ? overview : 'anonymous-personal';
     const requested = [];
+    const reads = {report:0, profile:0, block:null, status:200};
     let stored = null;
     await context.route('**/*',async route => {
       const req = route.request(), url = new URL(req.url());
@@ -77,7 +80,10 @@ async function main(role,width) {
       }
       const headers = {'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,PATCH,POST,OPTIONS'};
       if (req.method()==='OPTIONS') return route.fulfill({status:204,headers});
-      if (url.searchParams.get('spaces') === 'appDataFolder') return route.fulfill({headers,json:{files:stored?[{id:'avatar1'}]:[]}});
+      if (url.searchParams.get('spaces') === 'appDataFolder') {
+        reads.profile++;
+        return route.fulfill({headers,json:{files:stored?[{id:'avatar1'}]:[]}});
+      }
       if (url.pathname === '/drive/v3/files/avatar1') return route.fulfill({headers,json:stored});
       if (url.pathname.startsWith('/upload/drive/v3/files')) {
         assert.equal(req.headers().authorization, 'Bearer fixture');
@@ -91,7 +97,9 @@ async function main(role,width) {
       }
       if (req.method()!=='GET' || req.headers().authorization!=='Bearer fixture') return route.abort();
       if (url.origin==='https://www.googleapis.com' && url.pathname==='/drive/v3/files') {
-        return route.fulfill({headers,json:{files:[{id,name,trashed:false,mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:role==='admin',owners:[{permissionId:owner}]}]}});
+        reads.report++;
+        if (reads.block) await reads.block;
+        return route.fulfill({status:reads.status,headers,json:{files:[{id,name,trashed:false,mimeType:'application/vnd.google-apps.spreadsheet',ownedByMe:role==='admin',owners:[{permissionId:owner}]}]}});
       }
       if (url.origin!=='https://sheets.googleapis.com' || !url.pathname.startsWith('/v4/spreadsheets/'+id+'/values/')) return route.abort();
       const range=decodeURIComponent(url.pathname.split('/').at(-1));
@@ -101,6 +109,11 @@ async function main(role,width) {
       return route.fulfill({headers,json:{values}});
     });
     const page = await context.newPage();
+    if (autoRefresh) {
+      await checkAutoRefresh({page, role, origin, month, history, reads});
+      console.log(role, width+'px background refresh OK');
+      return;
+    }
     await page.goto(origin);
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
     {
@@ -403,5 +416,5 @@ async function main(role,width) {
     console.log(role,width+'px OK');
   } finally { await context.close(); }
 }
-try { for (const width of [320,390,820,1180]) for (const role of ['admin','employee']) await main(role,width); }
+try { for (const width of (autoRefresh ? [390,1180] : [320,390,820,1180])) for (const role of ['admin','employee']) await main(role,width); }
 finally { await browser.close(); }

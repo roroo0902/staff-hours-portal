@@ -1,4 +1,4 @@
-import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=hourly-agreement-1';
+import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=live-report-1';
 import { createScheduleImport } from './schedule-import.mjs?v=review-fixes-1';
 import { annualBalanceDays, isCreditableLeave, usesPersonalLeaveDay } from './leave-categories.mjs?v=hourly-agreement-1';
 
@@ -594,7 +594,7 @@ function leaveFact(label, value) {
   return pair;
 }
 
-function personalLeave(row, on, openHistory) {
+function personalLeave(row, on, openHistory, showFacts) {
   const leave = row.leave;
   const card = node('details', null, 'work-disclosure personal-leave');
   const head = node('summary', '我的特休');
@@ -610,11 +610,12 @@ function personalLeave(row, on, openHistory) {
   const toggle = button('查看特休明細', 'leave-toggle');
   const facts = node('dl', null, 'leave-facts report-facts');
   facts.id = 'personal-leave-facts';
-  facts.hidden = true;
+  facts.hidden = !showFacts;
   facts.append(leaveFact('本期起日', leave.start || '—'), leaveFact('本期額度', leaveAmount(row, 'entitlement')),
     leaveFact('已休', leaveAmount(row, 'used')));
   toggle.setAttribute('aria-controls', facts.id);
-  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-expanded', String(!facts.hidden));
+  if (!facts.hidden) toggle.textContent = '收合特休明細';
   on(toggle, 'click', () => {
     facts.hidden = !facts.hidden;
     toggle.setAttribute('aria-expanded', String(!facts.hidden));
@@ -634,14 +635,18 @@ export function renderDashboard(host, data, isActive, schedule) {
     throw new Error('REPORT_FORMAT');
   }
   const admin = data.role === 'admin';
-  data = { ...data, rows: data.rows.map(row => withMonthlyLeave(row, data.period)) };
+  const prepare = report => ({ ...report, rows: report.rows.map(row => withMonthlyLeave(row, report.period)) });
+  data = prepare(data);
   let overviewMode = 'hours';
+  let personName;
+  let openWeek;
+  let leaveViewState;
   let scheduleImport;
   let reviewOnly = false;
   let sortColumn = null;
   let sortAscending = true;
   const leaveFilters = {name: '', category: ''};
-  const weeks = reportWeeks(data);
+  let weeks = reportWeeks(data);
   let selected = weeks.filter(week => !week.future && !week.missing).at(-1)?.number ?? null;
   const bar = node('div', null, 'dashboard-bar');
   const brand = node('strong');
@@ -691,13 +696,14 @@ export function renderDashboard(host, data, isActive, schedule) {
   }
 
   function overview() {
+    personName = null;
     host.classList.remove('personal-hours');
     const nav = switcher([['hours', '工時總覽'], ['leave', '假別總覽'], ['schedule', '上傳排班表']], overviewMode, mode => {
       overviewMode = mode;
       overview();
     });
     if (overviewMode === 'schedule') {
-      scheduleImport ??= createScheduleImport({...schedule, names:data.rows.map(row => row.name)});
+      scheduleImport ??= createScheduleImport({...schedule, get names() { return data.rows.map(row => row.name); }});
       page.replaceChildren(nav, scheduleImport);
       return;
     }
@@ -892,7 +898,10 @@ export function renderDashboard(host, data, isActive, schedule) {
     return content;
   }
 
-  function personal(row, initialWeek) {
+  function personal(row, initialWeek, previous = {}) {
+    personName = row.name;
+    openWeek = null;
+    leaveViewState = previous.leaveViewState ?? {};
     host.classList.toggle('personal-hours', overviewMode === 'hours');
     page.replaceChildren();
     if (admin) {
@@ -914,7 +923,7 @@ export function renderDashboard(host, data, isActive, schedule) {
       }));
     }
     if (overviewMode === 'leave') {
-      page.append(personalLeaveView(row, data.leaveRegisterStatus, data.historyStatus));
+      page.append(personalLeaveView(row, data.leaveRegisterStatus, data.historyStatus, leaveViewState));
       return;
     }
     const cover = node('div', null, 'work-cover');
@@ -934,10 +943,9 @@ export function renderDashboard(host, data, isActive, schedule) {
     const route = node('div', null, 'week-route');
     const detail = node('div', null, 'week-detail');
     detail.id = 'selected-week-detail'; detail.hidden = true; detail.setAttribute('aria-live','polite');
-    let open = null;
-    function show(week, entry, control, expand = open !== week.number) {
+    function show(week, entry, control, expand = openWeek !== week.number) {
       for (const item of route.children) item.setAttribute('aria-pressed', String(expand && item === control));
-      open = expand ? week.number : null;
+      openWeek = expand ? week.number : null;
       if (expand) selected = week.number;
       detail.hidden = !expand;
       detail.replaceChildren();
@@ -975,12 +983,13 @@ export function renderDashboard(host, data, isActive, schedule) {
     else card.append(node('p','目前沒有每週明細。','note'));
     const premiumPanel = node('div', null, 'premium-panel');
     premiumPanel.id = 'premium-details';
-    premiumPanel.hidden = true;
+    premiumPanel.hidden = !previous.overtime;
+    if (previous.overtime) premiumPanel.append(dailyAttendance(row, data, true));
     function overtimeButton() {
       const control = button('', 'overtime-button');
       control.setAttribute('aria-label','加班：展開或收合逐日加成明細');
       control.setAttribute('aria-controls', premiumPanel.id);
-      control.setAttribute('aria-expanded', 'false');
+      control.setAttribute('aria-expanded', String(!premiumPanel.hidden));
       control.append(image(game + 'coin.png'), document.createTextNode('加班'));
       on(control, 'click', () => {
         premiumPanel.hidden = !premiumPanel.hidden;
@@ -996,11 +1005,59 @@ export function renderDashboard(host, data, isActive, schedule) {
     disclosures.append(monthlyDetails(row, data), personalLeave(row, on, () => {
       overviewMode='leave';
       openPerson(row);
-    }));
+    }, previous.leaveFacts));
     body.append(attendanceCard(row.attendance), monthlyCard(row, overtimeButton(), stage), premiumPanel, disclosures, card);
     page.append(cover, body);
   }
 
   if (admin) overview();
   else personal(data.rows[0], null);
+
+  return {update(next) {
+    if (data.role !== next.role || (!admin && data.rows[0].name !== next.rows[0]?.name)) return false;
+    const updated = prepare(next);
+    const newWeeks = reportWeeks(updated);
+    data = updated;
+    weeks = newWeeks;
+    if (selected !== null && !weeks.some(week => week.number === selected)) {
+      selected = null;
+      if (sortColumn >= 2) sortColumn -= 2;
+    }
+    // Keep the live file picker, draft and any in-flight Drive operation mounted.
+    if (overviewMode === 'schedule') return true;
+    const row = data.rows.find(staff => staff.name === personName);
+    const restore = rememberPage(page);
+    if (row) personal(row, openWeek, {leaveViewState,
+      leaveFacts: !!page.querySelector('#personal-leave-facts:not([hidden])'),
+      overtime: !!page.querySelector('#premium-details:not([hidden])')});
+    else overview();
+    restore();
+    return true;
+  }};
+}
+
+function rememberPage(page) {
+  const disclosureKey = item => [item.closest('.lv-person')?.querySelector('.lv-person-link')?.getAttribute('aria-label'),
+    item.dataset.disclosure ?? item.querySelector('summary')?.firstChild?.textContent].join('|');
+  const opened = new Set([...page.querySelectorAll('details[open]')].map(disclosureKey));
+  const active = document.activeElement;
+  const controls = 'button,input,select,summary,a,[tabindex]';
+  function controlKey(el) {
+    if (el.id) return el.id;
+    if (el.tagName === 'SUMMARY') return disclosureKey(el.parentElement);
+    return [el.tagName, el.className, el.getAttribute('aria-label') ??
+      (el.matches('input,select') ? el.closest('label')?.firstChild?.textContent : el.textContent)].join('|');
+  }
+  const key = page.contains(active) && active.matches(controls) ? controlKey(active) : null;
+  const scroll = window.scrollY;
+  const selection = active?.type === 'search' ? [active.selectionStart, active.selectionEnd] : null;
+  return () => {
+    for (const item of page.querySelectorAll('details')) item.open = opened.has(disclosureKey(item));
+    const target = key && [...page.querySelectorAll(controls)].find(el => controlKey(el) === key);
+    if (target) {
+      target.focus({preventScroll:true});
+      if (selection) target.setSelectionRange(...selection);
+    }
+    window.scrollTo({top:scroll,behavior:'instant'});
+  };
 }

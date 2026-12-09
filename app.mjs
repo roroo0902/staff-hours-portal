@@ -1,7 +1,7 @@
 import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
 import { config } from './portal-config.mjs?v=manager-reader-2&schedule=1';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
-import { renderDashboard } from './hours-dashboard.mjs?v=hourly-agreement-1';
+import { renderDashboard } from './hours-dashboard.mjs?v=live-report-1';
 import { createScheduleDrive } from './schedule-drive.mjs?v=review-fixes-1';
 import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v=hourly-agreement-1';
 
@@ -32,8 +32,59 @@ let generation = 0;
 let deadlineTimer;
 let expiryTimer;
 let request;
+let dashboard;
+let snapshot;
+let refreshTimer;
+let backgroundRequest;
+const refreshPeriod = 60000;
+const readyMessage = '已讀取工時與假別。使用共用裝置時，查詢完請登出。';
+
+function stopBackgroundReads() {
+  clearTimeout(refreshTimer);
+  backgroundRequest?.abort();
+  backgroundRequest = null;
+}
+
+function scheduleRead() {
+  clearTimeout(refreshTimer);
+  if (!document.hidden && dashboard) refreshTimer = setTimeout(refreshInBackground, refreshPeriod);
+}
+
+async function refreshInBackground() {
+  if (document.hidden || !dashboard || backgroundRequest) return;
+  if (expired()) return signOut('登入已到期，請重新登入。');
+  clearTimeout(refreshTimer);
+  const current = backgroundRequest = new AbortController();
+  const deadline = setTimeout(() => current.abort(), 45000);
+  refresh.disabled = true;
+  try {
+    const data = await loadReport(accessToken, config, {signal:current.signal});
+    if (backgroundRequest !== current) return;
+    if (expired()) return signOut('登入已到期，請重新登入。');
+    const next = JSON.stringify(data);
+    if (snapshot !== next) {
+      if (!dashboard.update(data)) return signOut('查詢身分已變更，請重新登入。');
+      snapshot = next;
+    }
+    if (notice.textContent !== readyMessage) notice.textContent = readyMessage;
+  } catch (error) {
+    if (backgroundRequest !== current) return;
+    if (error instanceof HoursReportError && error.code !== 'service') return signOut(error.message);
+    notice.textContent = '自動更新暫時無法完成，畫面顯示上次讀取的資料。稍後會再試。';
+  } finally {
+    clearTimeout(deadline);
+    if (backgroundRequest === current) {
+      backgroundRequest = null;
+      refresh.disabled = false;
+      scheduleRead();
+    }
+  }
+}
 
 function clearReport() {
+  stopBackgroundReads();
+  dashboard = null;
+  snapshot = null;
   hideProfile();
   document.body.classList.remove('has-report');
   report.hidden = true;
@@ -94,14 +145,16 @@ async function readReport() {
     const schedule = data.role === 'admin'
       ? createScheduleDrive({clientId:config.clientId, folderFingerprint:config.scheduleFolderFingerprint,
         portalToken:accessToken, isActive, signal:request.signal}) : null;
-    renderDashboard(report, data, isActive, schedule);
+    dashboard = renderDashboard(report, data, isActive, schedule);
+    snapshot = JSON.stringify(data);
     report.hidden = false;
     document.body.classList.add('has-report');
     const profileName = data.role === 'admin' ? '管理者' : data.rows[0].name;
     void showProfile(profileName, accessToken, profileGranted, request.signal);
     clearTimeout(deadlineTimer);
     refresh.disabled = false;
-    notice.textContent = '已讀取工時與假別。使用共用裝置時，查詢完請登出。';
+    notice.textContent = readyMessage;
+    scheduleRead();
   } catch (error) {
     if (attempt === generation) signOut(error instanceof HoursReportError ? error.message : '無法讀取查詢表。請稍後再試。');
   }
@@ -176,7 +229,9 @@ window.addEventListener('pagehide', () => {
   if (!browser.embedded) signOut('請重新登入查詢工時。');
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && accessToken && expired()) signOut('登入已到期，請重新登入。');
+  if (document.hidden) clearTimeout(refreshTimer);
+  else if (accessToken && expired()) signOut('登入已到期，請重新登入。');
+  else void refreshInBackground();
 });
 
 if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerprint) {

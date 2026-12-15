@@ -349,9 +349,10 @@ export function withMonthlyLeave(row, period) {
   const through = history || !asOf || asOf >= cutoff ? cutoff : asOf;
   const weeks = row.weeks?.map(week => {
     const missingPunch = row.dailyAttendance?.find(day => day.date >= week.start && day.date <= week.end &&
-      day.shifts.some(([start, end]) => Boolean(start) !== Boolean(end)));
+      (day.review || day.shifts.some(([start, end]) => Boolean(start) !== Boolean(end))));
     if (!week.gap || week.hoursUnderReview || /待|缺|暫|未/.test(week.status) || missingPunch) {
-      const reviewReason = missingPunch ? shortDate(missingPunch.date) + ' 上下班打卡不完整。'
+      const reviewReason = missingPunch ? shortDate(missingPunch.date) + ' ' + (missingPunch.review || '上下班打卡不完整') + '。'
+        : row.dailyNotice ? row.dailyNotice + '。'
         : /待|缺|暫|未/.test(week.status) ? week.status : '排班或打卡資料待核對。';
       return { ...week, difference: null, gap: null, leaveGap: null, reviewReason };
     }
@@ -471,7 +472,13 @@ function monthlyCard(row, overtime, stage) {
   const gap = node('section', null, 'work-gap');
   const gapValue = node('p', null, 'work-gap-value');
   gap.append(node('h3', '本月排班缺口'), gapValue);
-  if (row.leaveIncomplete) {
+  const flagged = row.dailyAttendance?.find(day => day.review);
+  if (row.dailyNotice || flagged) {
+    gapValue.append(node('strong', '工時待核對', 'work-gap-pending'));
+    const detail = row.dailyNotice || flagged.date.slice(5) + ' ' + flagged.review;
+    gap.append(node('p', detail, 'work-gap-note'));
+    if (row.leaveIncomplete) gap.append(node('p', row.leavePendingReason, 'work-gap-note'));
+  } else if (row.leaveIncomplete) {
     gapValue.append(node('strong', row.leavePendingReason, 'work-gap-pending'));
     const beforeLeave = gapMinutes(row.preLeaveGap);
     if (beforeLeave !== null) gap.append(node('p', '未扣請假：' + beforeLeave + ' 分鐘', 'work-gap-note'));
@@ -490,6 +497,8 @@ function monthlyCard(row, overtime, stage) {
 const shiftNames = ['早診', '午診', '晚診'];
 
 function missingDailyMessage(data) {
+  if (data.dailyStatus === 'invalid') return '每日明細格式或人員對應異常，已停止顯示。';
+  if (data.dailyStatus === 'stale') return '每日明細與月報的期間或更新時間不同，請稍後重新整理。';
   return data.dailyStatus === 'unavailable'
     ? '每日明細讀取失敗，請重新整理。' : '本核對期間的每日明細尚未同步完整。';
 }
@@ -500,12 +509,13 @@ function punchedDuration(shifts) {
   for (const [start, end] of shifts) {
     if (!start && !end) continue;
     if (!start || !end) return '單邊打卡待核對';
-    const values = [start, end].map(value => {
+    const values = [start, end].map(raw => {
+      const value = String(raw).replace(/\(西醫\)$/, '');
       const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
       return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] || 0) : NaN;
     });
     const elapsed = values[1] - values[0];
-    if (!Number.isFinite(elapsed) || elapsed < 0) return '時間待核對';
+    if (!Number.isFinite(elapsed) || elapsed <= 0) return '時間待核對';
     recorded = true;
     seconds += elapsed;
   }
@@ -528,6 +538,8 @@ function dailyAttendance(row, data, premiumOnly = false) {
     section.append(node('p', missingDailyMessage(data)));
     return section;
   }
+  const issue = row.dailyNotice || (row.dailyAttendance.some(day => day.review) ? '有打卡或時數需要核對' : '');
+  if (issue) section.append(node('p', issue + '，暫不計算本月缺口。', 'daily-review'));
   const days = premiumOnly ? row.dailyAttendance.filter(day => hasPremium(day.premium)) : row.dailyAttendance;
   if (!days.length) {
     section.append(node('p', row.premium > 0 ? '月報有加成，逐日明細未列出，請核對來源。' : '本期逐日明細沒有加成紀錄。'));
@@ -547,10 +559,12 @@ function dailyAttendance(row, data, premiumOnly = false) {
   for (const day of days) {
     const tr = body.insertRow();
     tr.dataset.date = day.date;
+    if (day.review) tr.classList.add('daily-flagged');
     const weekday = new Date(day.date.replaceAll('/', '-') + 'T00:00:00Z').getUTCDay();
     const date = node('th', day.date.slice(5) + '（' + '日一二三四五六'[weekday] + '）');
     date.scope = 'row';
     tr.append(date);
+    if (day.review) date.append(node('small', day.review, 'daily-reason'));
     const times = premiumOnly ? [punchedDuration(day.shifts)] : [
       ...day.shifts.map(([a,b]) => (a || b) ? (a || '缺上班') + '–' + (b || '缺下班') : ''), day.hours
     ];
@@ -729,6 +743,7 @@ export function renderDashboard(host, data, isActive, schedule) {
           const details = page.querySelector('.month-details');
           details.open = true;
           const target = date ? details.querySelector('tr[data-date="' + date + '"] td[data-label="' + shift + '"]') : details.querySelector('summary');
+          if (!target) return;
           target.classList.add('review-target');
           target.tabIndex = -1;
           target.focus({preventScroll:true});
@@ -736,7 +751,9 @@ export function renderDashboard(host, data, isActive, schedule) {
         });
         items.push(link);
       }
+      if (row.dailyNotice) add(row.dailyNotice);
       for (const day of row.dailyAttendance ?? []) {
+        if (day.review && day.review !== '上下班打卡不完整') add(shortDate(day.date) + ' ' + day.review, day.date, '出勤項目');
         day.shifts.forEach(([start, end], index) => {
           if (Boolean(start) === Boolean(end)) return;
           const shift = shiftNames[index];

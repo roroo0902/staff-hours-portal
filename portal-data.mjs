@@ -464,8 +464,55 @@ function parseReport(values, role, title) {
 
 const dailyHeaders = ['姓名','日期','出勤項目','早診上班','早診下班','午診上班','午診下班','晚診上班','晚診下班','總時數','加成給付時數','假別時數'];
 
+function dailyClock(value) {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\(西醫\))?$/.exec(value);
+  return match ? Number(match[1])*3600 + Number(match[2])*60 + Number(match[3] || 0) : NaN;
+}
+
+function dailySeconds(value) {
+  if (value == null || value === '') return 0;
+  const text = String(value).trim();
+  const parts = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(text) ||
+    /^(?:(\d{1,2}(?:\.\d+)?)\s*(?:小時|時))?\s*(?:(\d+)\s*分(?:鐘)?)?\s*(?:(\d+)\s*秒)?$/.exec(text);
+  if (!parts || !parts.slice(1).some(Boolean)) return NaN;
+  if ((parts[1] && Number(parts[2]) >= 60) || ((parts[1] || parts[2]) && Number(parts[3]) >= 60)) return NaN;
+  const seconds = Number(parts[1]||0)*3600 + Number(parts[2]||0)*60 + Number(parts[3]||0);
+  return Number.isSafeInteger(seconds) && seconds <= 86400 ? seconds : NaN;
+}
+
+function checkDay(day) {
+  let lastEnd = -1, total = 0;
+  for (const [start, end] of day.shifts) {
+    if (!start && !end) continue;
+    if (!start || !end) return '上下班打卡不完整';
+    const from = dailyClock(start), to = dailyClock(end);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return '上下班時間異常';
+    if (from < lastEnd) return '診次時間重疊';
+    lastEnd = to;
+    total += to - from;
+  }
+  if (dailySeconds(day.hours) !== total) return '總時數與打卡不符';
+  if (!Number.isFinite(dailySeconds(day.premium))) return '加成時數異常';
+  if (day.leave) {
+    const spans = String(day.leave).split(/\s*[,，、；;＋+\n]\s*/);
+    const seconds = spans.reduce((sum, v) => sum + (v ? dailySeconds(v) : NaN), 0);
+    if (!Number.isFinite(seconds) || seconds > 86400) return '假別時數異常';
+  }
+  return '';
+}
+
+function checkDailyTotals(row, days) {
+  const worked = days.reduce((s, d) => s + dailySeconds(d.hours), 0);
+  const premium = days.reduce((s, d) => s + dailySeconds(d.premium), 0);
+  if (isDuration(row.actual) && !matchesDisplayed(worked / 3600, row.actual)) return '逐日打卡加總與月報不符';
+  if (isDuration(row.premium) && !matchesDisplayed(premium / 3600, row.premium)) return '逐日加成加總與月報不符';
+  if (row.totalSeconds != null && row.totalSeconds !== worked + premium) return '逐日含加成總時數與月報不符';
+  return '';
+}
+
 function attachDailyAttendance(report, values) {
   if (!values?.length) return 'missing';
+  if (!Array.isArray(values) || !values.every(Array.isArray)) invalid();
   const [meta, headers, ...entries] = values;
   if (meta?.[0] !== '核對期間' || meta?.[2] !== '對應報表更新') invalid();
   if (meta[1] !== report.period || meta[3] !== report.asOf) return 'stale';
@@ -481,11 +528,35 @@ function attachDailyAttendance(report, values) {
     const [, , kind = '', amIn = '', amOut = '', pmIn = '', pmOut = '', nightIn = '', nightOut = '', hours = '', premium = '', leave = ''] = cells;
     days.set(date, {date, kind, shifts:[[amIn,amOut],[pmIn,pmOut],[nightIn,nightOut]], hours, premium, leave});
   }
+  let status = 'ready';
   for (const row of report.rows) {
     const days = people.get(row.name);
-    if (days.size === dayCount) row.dailyAttendance = [...days.values()].sort((a,b) => a.date.localeCompare(b.date));
+    if (days.size !== dayCount) {
+      if (status === 'ready') status = 'incomplete';
+      continue;
+    }
+    row.dailyAttendance = [...days.values()].sort((a,b) => a.date.localeCompare(b.date));
+    for (const day of row.dailyAttendance) {
+      const issue = checkDay(day);
+      if (issue) day.review = issue;
+    }
+    const problems = row.dailyAttendance.filter(day => day.review);
+    const mismatch = problems.length ? '' : checkDailyTotals(row, row.dailyAttendance);
+    if (!problems.length && !mismatch) continue;
+    if (mismatch) row.dailyNotice = mismatch;
+    row.hoursUnderReview = true;
+    row.gap = null;
+    row.difference = null;
+    for (const week of row.weeks) {
+      if (mismatch || problems.some(d => d.date >= week.start && d.date <= week.end)) {
+        week.gap = null;
+        week.hoursUnderReview = true;
+        week.difference = null;
+      }
+    }
+    status = 'review';
   }
-  return 'ready';
+  return status;
 }
 
 export async function loadReport(accessToken, config, {signal} = {}) {

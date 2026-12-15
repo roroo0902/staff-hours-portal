@@ -847,6 +847,9 @@ button.mh-row[aria-pressed="true"]{background:#e6f2eb;box-shadow:inset 3px 0 #38
 .hours-dashboard .daily-table thead th { color: var(--work-ink); background: #eaf1eb; }
 .hours-dashboard .daily-table tbody tr:nth-child(even) { background: #fafcf9; }
 .daily-empty { color: #68766e; }
+.daily-review { background: #fff3d4; color: #674108; padding: .7rem .9rem; border-inline-start: 4px solid #b66a1d; border-radius: 4px; }
+.daily-reason { display: block; margin-top: .2rem; color: #883713; white-space: normal; font-weight: 700; }
+.hours-dashboard .daily-table tbody tr.daily-flagged { background: #fff8e9; }
 .daily-kind { display: inline-block; padding: 2px 8px; border-radius: 5px; background: #edf3f3; }
 .daily-kind[data-kind="休"] { background: #fff0c7; }
 .daily-kind[data-kind="例"] { background: #f8e1e5; }

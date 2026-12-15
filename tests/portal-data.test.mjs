@@ -680,7 +680,63 @@ for (const variant of ['valid','foreign','duplicate','incomplete','stale','out-o
       assert.equal(days[2].hours,'0小時0分');
     } else {
       assert.equal(days,undefined);
-      assert.equal(report.dailyStatus,variant === 'incomplete' ? 'ready' : variant === 'stale' ? 'stale' : 'invalid');
+      assert.equal(report.dailyStatus,variant === 'incomplete' ? 'incomplete' : variant === 'stale' ? 'stale' : 'invalid');
     }
   });
 }
+
+function completeDays() {
+  const source=dailyFixture();
+  source[2]=[data[0],'2026/01/01','出','08:00','12:00','','','','','4:00:00','0:30:00'];
+  source[3]=[data[0],'2026/01/02','出','08:00','12:00','','','','','4小時'];
+  return source;
+}
+function completeMonthly() {
+  const rows=employeeRows();
+  ['測試帳號','月薪','8.00','8.00','0.50','8.50','0','0','相符',''].forEach((v,i)=>{rows[5+i][1]=v});
+  return rows;
+}
+for(const [label,change,expected] of [
+  ['正常混合格式',()=>{},'ready'],
+  ['缺少其中一天',r=>r.pop(),'incomplete'],
+  ['上下班相同',r=>r[2][4]='08:00','review'],
+  ['下班早於上班',r=>r[2][4]='07:59','review'],
+  ['診次重疊',r=>{r[2][5]='11:00';r[2][6]='12:00'},'review'],
+  ['時刻無效',r=>r[2][3]='25:70','review'],
+  ['總長和打卡不符',r=>r[3][9]='4小時1分','review'],
+  ['加成數值無效',r=>r[2][10]='#REF!','review'],
+  ['假別時分超界',r=>r[4][11]='1小時60分','review'],
+  ['假別合計超過一天',r=>r[4][11]='16小時，12小時','review'],
+  ['假別長度無效',r=>r[4][11]='負8小時','review'],
+  ['加成與月報不符',r=>r[2][10]='0:29:00','review'],
+  ['打卡與月報不符',r=>{r[3][4]='11:30';r[3][9]='3:30:00'},'review'],
+]) {
+  test('每日明細驗算 '+label,async t=>{
+    const entries=completeDays();change(entries);
+    responses(t,[{files:[employee]}],completeMonthly(),null,[],[],entries);
+    const report=await loadReport('test-only',config);
+    const person=report.rows[0];
+    assert.equal(report.dailyStatus,expected);
+    if(expected==='review'){
+      assert.ok(person.dailyNotice||person.dailyAttendance.some(d=>d.review));
+      assert.equal(person.hoursUnderReview,true);
+      assert.equal(person.gap,null);
+    }else if(expected==='ready'){
+      assert.equal(person.hoursUnderReview,false);
+      assert.equal(person.dailyAttendance.length,4);
+    }
+  });
+}
+test('單人異常不遮蔽總覽中其他已核對的逐日資料',async t=>{
+ const other='另一測試員',mine=completeMonthly().slice(5).map(r=>r[1]);
+ const month=[...metaRows(administrator.name),fields,mine,[other,...mine.slice(1)]];
+ const entries=completeDays();
+ entries.push(...entries.slice(2).map(row=>[other,...row.slice(1)]));
+ entries[2][4]='08:00';
+ responses(t,[{files:[administrator]}],month,null,[],[],entries);
+ const report=await loadReport('test-only',config);
+ assert.equal(report.dailyStatus,'review');
+ assert.match(report.rows[0].dailyAttendance[0].review,/時間/);
+ assert.equal(report.rows[1].hoursUnderReview,false);
+ assert.equal(report.rows[1].dailyAttendance.length,4);
+});

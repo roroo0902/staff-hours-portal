@@ -11,11 +11,19 @@ export async function checkAutoRefresh({page, role, origin, month, history, read
   } else month.find(cells => cells[0] === '類型')[1] = '時薪';
   const personRows = history.filter(row => row[0] === '小禾' && row[1] === '2026/11');
   personRows.find(row => row[2] === '月結' && row[3] === '特休')[4] = '1';
-  personRows.find(row => row[2] === '登錄' && row[3] === '特休')[6] = '240';
+  const annualEntry = personRows.find(row => row[2] === '登錄' && row[3] === '特休');
+  annualEntry[6] = '240';
   history.splice(history.findIndex(row => row[2] === '登錄' && row[3] === '公喪假' && row[1] === '2026/11'), 1);
   const agreement = ['小禾','2026/11','約定工時','特休','','2026/03/12','240','已核對'];
+  // Four hours count as half a day on the attendance chart, but one contracted leave day.
+  const attendance = [
+    ['姓名','本月應上班天數','已上班天數','特休認列天數','其他假別認列天數'],
+    ['小禾',23,7,0.5,0]
+  ];
+  attendance.forEach((cells,i) => cells.forEach((value,j) => { month[i][29+j] = value; }));
   const login = () => page.locator('#login').click();
   const report = page.locator('#report');
+  const conversion = report.locator('.attendance-breakdown .note');
   const gap = report.locator('.work-gap-value');
   const period = report.getByLabel('查看期間');
   const person = report.getByRole('button',{name:'查看小禾的個人工時'});
@@ -34,6 +42,7 @@ export async function checkAutoRefresh({page, role, origin, month, history, read
     await person.click();
   }
   assert.equal(await gap.innerText(), pending);
+  assert.equal(await conversion.count(),0);
   await report.locator('.month-details summary').click();
   const previous = await gap.elementHandle();
   async function read(action) {
@@ -53,7 +62,18 @@ export async function checkAutoRefresh({page, role, origin, month, history, read
   history.push(agreement);
   await read(timer);
   assert.match(await gap.innerText(), /60\s*分鐘/);
+  assert.equal(await conversion.count(),1);
+  assert.match(await conversion.innerText(),/出勤圖.*8 小時.*特休月結.*4 小時/);
+  assert.equal(await report.locator('.attendance-value').textContent(),'32.6%');
+  assert.ok(await conversion.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   assert.equal(await report.locator('.month-details').evaluate(el => el.open),true);
+  for (const minutes of ['480','270','240']) {
+    agreement[6] = annualEntry[6] = minutes;
+    await read(timer);
+    if (minutes === '480') assert.equal(await conversion.count(),0);
+    if (minutes === '270') assert.match(await conversion.innerText(),/每 4 小時 30 分 折算 1 天/);
+    assert.equal(await report.locator('.attendance-value').textContent(),'32.6%');
+  }
   const week = report.locator('.week-node').first();
   await week.click();
   history.splice(history.indexOf(agreement),1);
@@ -63,6 +83,7 @@ export async function checkAutoRefresh({page, role, origin, month, history, read
   assert.equal(reads.report,before,'hidden tab skips its timer');
   await read(() => visibility(false));
   assert.equal(await gap.innerText(),pending);
+  assert.equal(await conversion.count(),0);
   assert.equal(await week.getAttribute('aria-pressed'),'true');
   if (admin) {
     await report.getByRole('button',{name:'‹ 全員總覽'}).click();

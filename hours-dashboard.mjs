@@ -1,4 +1,4 @@
-import { leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=live-report-1';
+import { durationLabel, leaveOverviewView, personalLeaveView } from './leave-views.mjs?v=live-report-1';
 import { createScheduleImport } from './schedule-import.mjs?v=review-fixes-1';
 import { annualBalanceDays, isCreditableLeave, usesPersonalLeaveDay } from './leave-categories.mjs?v=hourly-agreement-1';
 
@@ -377,7 +377,7 @@ export function attendanceSummary(attendance) {
   return {target, recognized, delta, percentage, slices};
 }
 
-function attendanceCard(attendance) {
+function attendanceCard({attendance, annualSecondsPerDay}) {
   const data = attendanceSummary(attendance);
   const card = node('section', null, 'attendance-card');
   const summary = node('div', null, 'attendance-summary');
@@ -439,6 +439,11 @@ function attendanceCard(attendance) {
     legend.append(item);
   }
   breakdown.append(node('h4', '認列天數明細'), legend);
+  if (attendance.annual > 0 && annualSecondsPerDay > 0 && annualSecondsPerDay !== displayedLeaveDaySeconds) {
+    breakdown.append(node('p',
+      '出勤圖的假別每 ' + durationLabel(displayedLeaveDaySeconds) + ' 折算 1 天。' +
+      '特休月結依本月約定工時，每 ' + durationLabel(annualSecondsPerDay) + ' 折算 1 天。', 'note'));
+  }
   card.append(breakdown);
   return card;
 }
@@ -1006,7 +1011,7 @@ export function renderDashboard(host, data, isActive, schedule) {
       overviewMode='leave';
       openPerson(row);
     }, previous.leaveFacts));
-    body.append(attendanceCard(row.attendance), monthlyCard(row, overtimeButton(), stage), premiumPanel, disclosures, card);
+    body.append(attendanceCard(row), monthlyCard(row, overtimeButton(), stage), premiumPanel, disclosures, card);
     page.append(cover, body);
   }
 

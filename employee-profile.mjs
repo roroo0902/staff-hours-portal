@@ -60,7 +60,7 @@ export async function showProfile(name, token, granted, signal) {
   el('card').hidden = false;
   el('edit').disabled = true;
   if (!granted) {
-    el('status').textContent = '若要設定大頭照，請重新登入並允許儲存應用程式資料。';
+    el('status').textContent = '若要使用大頭照，請登出後勾選「啟用大頭照」再登入。';
     return;
   }
   try {

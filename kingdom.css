@@ -98,6 +98,20 @@
   text-shadow: 2px 2px #fff0ac;
 }
 .kingdom #notice { max-width: 68ch; }
+#photo-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  width: fit-content;
+  min-height: 44px;
+  color: var(--green);
+  font-weight: 700;
+  cursor: pointer;
+}
+#enable-photo { flex: none; width: 19px; height: 19px; margin: 0; accent-color: var(--green); }
+#enable-photo:focus-visible { outline: 3px solid #155ca0; outline-offset: 3px; }
+#photo-option small { display: block; font-size: .875rem; font-weight: 400; color: #435868; }
 #login-help { margin-top: 12px; font-size: .95rem; }
 #login-help summary { color: var(--green); cursor: pointer; font-weight: 700; }
 #login-help summary:focus-visible { outline: 3px solid #155ca0; outline-offset: 3px; }

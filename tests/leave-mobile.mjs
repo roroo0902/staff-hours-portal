@@ -7,13 +7,17 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {leaveFixture} from './leave-fixture.mjs';
 import {checkAutoRefresh} from './check-auto-refresh.mjs';
+import {checkLogin, fixtureGoogle} from './check-login.mjs';
 import {applicationTypes} from '../leave-categories.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
 try { ({chromium} = require('playwright')); }
 catch { ({chromium} = require(join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'))); }
-const browser = await chromium.launch({channel:'chrome',executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,headless:true});
+// --persistent-desktop uses visible Chrome and dedicated fixture profiles, never real accounts.
+const desktop = process.argv.includes('--persistent-desktop');
+const chrome = {channel:'chrome',executablePath:process.env.CHROMIUM_EXECUTABLE_PATH};
+const browser = desktop ? null : await chromium.launch({...chrome,headless:true});
 const origin = 'https://portal.example';
 const source = new URL('../', import.meta.url);
 const published = process.argv.includes('--published') ? new URL('https://roroo0902.github.io/staff-hours-portal/') : null;
@@ -22,9 +26,14 @@ const owner = 'anonymous-owner', overview = 'anonymous-overview';
 const config = {clientId:'anonymous-fixture',issuerFingerprint:hash(owner),adminFileFingerprint:hash(overview)};
 const screenshots = process.argv.includes('--screenshots');
 const autoRefresh = process.argv.includes('--auto-refresh');
+const loginChecks = process.argv.includes('--login');
 
 async function main(role,width) {
-  const context = await browser.newContext({viewport:{width,height:844},deviceScaleFactor:2,serviceWorkers:'block'});
+  const context = desktop
+    ? await chromium.launchPersistentContext(join(tmpdir(),'staff-hours-fixture-'+role), {
+        ...chrome, headless:false, viewport:{width,height:width===1366?768:1080}, serviceWorkers:'block'
+      })
+    : await browser.newContext({viewport:{width,height:844},deviceScaleFactor:2,serviceWorkers:'block'});
   try {
     const {name,month:sourceMonth,register,history} = leaveFixture(role);
     const month = sourceMonth.map(cells => [...cells]);
@@ -73,10 +82,7 @@ async function main(role,width) {
         return route.fulfill({path:file, ...(file.endsWith('.mjs') ? {contentType:'text/javascript'} : {})});
       }
       if (url.href === 'https://accounts.google.com/gsi/client') {
-        return route.fulfill({contentType:'text/javascript',body:`window.google={accounts:{oauth2:{
-          initTokenClient(o){return {requestAccessToken(){o.callback({access_token:"fixture",expires_in:3600,scope:o.scope})}}},
-          hasGrantedAllScopes(){return true}
-        }}};`});
+        return route.fulfill({contentType:'text/javascript',body:`(${fixtureGoogle})();`});
       }
       const headers = {'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,PATCH,POST,OPTIONS'};
       if (req.method()==='OPTIONS') return route.fulfill({status:204,headers});
@@ -109,12 +115,18 @@ async function main(role,width) {
       return route.fulfill({headers,json:{values}});
     });
     const page = await context.newPage();
+    if (loginChecks) {
+      await checkLogin({page,origin,reads});
+      console.log(role,width+'px login OK');
+      return;
+    }
     if (autoRefresh) {
       await checkAutoRefresh({page, role, origin, month, history, reads});
       console.log(role, width+'px background refresh OK');
       return;
     }
     await page.goto(origin);
+    await page.getByRole('checkbox',{name:/啟用大頭照/}).check();
     await page.getByRole('button',{name:'使用 Google 帳號登入'}).click();
     {
       const edit=page.locator('#profile-edit'), save=page.locator('#profile-save');
@@ -210,7 +222,8 @@ async function main(role,width) {
     assert.equal(refresh.color, 'rgb(255, 255, 255)');
     if (width <= 650) assert.ok(refresh.height >= 44);
     assert.deepEqual(requested,["'工時核對'!A1:AH","'假別明細'!A1:L","'每月紀錄'!A1:H"]);
-    const layout = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth === innerWidth &&
+    // Classic scrollbars occupy part of innerWidth in headed Chrome.
+    const layout = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth === document.documentElement.clientWidth &&
       [...document.querySelectorAll('.lv-body,.lv-item,.lv-person,.lv-options,.mh-history,.mh-metrics,.mh-summary,.mh-detail')].every(n => n.scrollWidth<=n.clientWidth+1)));
     const comparison = report.locator('.mh-compare');
     async function checkComparison(state, facts) {
@@ -416,5 +429,6 @@ async function main(role,width) {
     console.log(role,width+'px OK');
   } finally { await context.close(); }
 }
-try { for (const width of (autoRefresh ? [390,1180] : [320,390,820,1180])) for (const role of ['admin','employee']) await main(role,width); }
-finally { await browser.close(); }
+const widths = desktop ? [1366,1920] : autoRefresh ? [390,1180] : [320,390,820,1180];
+try { for (const width of widths) for (const role of ['admin','employee']) await main(role,width); }
+finally { await browser?.close(); }

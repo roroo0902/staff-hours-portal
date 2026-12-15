@@ -24,8 +24,11 @@ export async function checkAutoRefresh({page, role, origin, month, history, read
   const pending = '待填約定工時';
   await page.clock.install();
   await page.goto(origin);
+  if (admin) await page.getByRole('checkbox',{name:/啟用大頭照/}).check();
   await login();
   await report.waitFor();
+  if (admin) await page.locator('#profile-edit:enabled').waitFor();
+  assert.equal(reads.profile,admin ? 1 : 0);
   if (admin) {
     await period.selectOption('month');
     await person.click();

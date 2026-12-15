@@ -1,4 +1,4 @@
-import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=profile-photo-1';
+import { showProfile, hideProfile, PROFILE_SCOPE } from './employee-profile.mjs?v=readonly-login-1';
 import { config } from './portal-config.mjs?v=manager-reader-2&schedule=1';
 import { browserContext, copyPortalHome, portalHome } from './login-browser.mjs';
 import { renderDashboard } from './hours-dashboard.mjs?v=live-report-1';
@@ -8,6 +8,8 @@ import { HoursReportError, loadReport, REPORT_SCOPES } from './portal-data.mjs?v
 const notice = document.getElementById('notice');
 const report = document.getElementById('report');
 const login = document.getElementById('login');
+const photoOption = document.getElementById('photo-option');
+const enablePhoto = document.getElementById('enable-photo');
 const refresh = document.getElementById('refresh');
 const logout = document.getElementById('logout');
 const help = document.getElementById('login-help');
@@ -26,7 +28,6 @@ document.getElementById('copy-portal').addEventListener('click', async () => {
 
 let accessToken = '';
 let profileGranted = false;
-let basicLogin = false;
 let expiresAt = 0;
 let generation = 0;
 let deadlineTimer;
@@ -98,6 +99,9 @@ function signOut(message) {
   request?.abort();
   request = null;
   accessToken = '';
+  profileGranted = false;
+  enablePhoto.checked = false;
+  photoOption.hidden = login.hidden;
   expiresAt = 0;
   clearReport();
   refresh.hidden = true;
@@ -166,9 +170,11 @@ function startLogin() {
     openLoginHelp();
     return;
   }
+  // 大頭照授權只適用於這一次登入，切換帳號或重試都先回到唯讀。
+  const requestProfile = !photoOption.hidden && enablePhoto.checked;
   signOut('請選擇診所登記的 Google 帳號，並允許讀取查詢表。');
   const attempt = generation;
-  const requestProfile = !basicLogin;
+  photoOption.hidden = true;
   login.textContent = '重新選擇 Google 帳號';
   logout.textContent = '取消登入';
   logout.hidden = false;
@@ -179,9 +185,8 @@ function startLogin() {
       if (browser.mobile) openLoginHelp();
       return;
     }
-    if (requestProfile && ['access_denied','invalid_scope','admin_policy_enforced'].includes(error?.error)) {
-      basicLogin = true;
-      signOut('未取得個人設定授權。可再次登入，只查詢工時。');
+    if (requestProfile) {
+      signOut('登入未完成。直接按登入即可查詢工時與假別，無須啟用大頭照。');
     } else {
       signOut('登入未完成，請重新選擇 Google 帳號。');
     }
@@ -198,12 +203,14 @@ function startLogin() {
       callback(response) {
         if (attempt !== generation) return;
         const seconds = Number(response.expires_in);
-        if (response.error || !response.access_token || !Number.isFinite(seconds) ||
-            seconds <= 0 || !oauth.hasGrantedAllScopes(response, ...REPORT_SCOPES.split(' '))) {
+        if (response.error || !response.access_token || !Number.isFinite(seconds) || seconds <= 0) {
           failed(response);
           return;
         }
-        basicLogin = false;
+        if (!oauth.hasGrantedAllScopes(response, ...REPORT_SCOPES.split(' '))) {
+          signOut('請重新登入並允許讀取雲端硬碟檔案資訊和試算表，才能查詢工時與假別。');
+          return;
+        }
         profileGranted = requestProfile && oauth.hasGrantedAllScopes(response, PROFILE_SCOPE);
         accessToken = response.access_token;
         const duration = Math.min(seconds, 15 * 60) * 1000;
@@ -265,7 +272,9 @@ if (!config?.clientId || !config?.issuerFingerprint || !config?.adminFileFingerp
       showLoadError();
       return;
     }
-    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。Google 會要求讀取雲端硬碟檔案資訊與試算表的權限，大頭照另存於你自己的 Google 帳號。';
+    notice.textContent = '登入後可查看截至週末的月累計工時與假別紀錄。查詢只需允許讀取 Google 雲端硬碟檔案資訊與試算表。';
+    enablePhoto.checked = false;
+    photoOption.hidden = false;
     login.hidden = false;
   };
   script.onerror = () => {

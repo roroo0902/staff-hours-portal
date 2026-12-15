@@ -13,7 +13,9 @@ export function fixtureGoogle() {
         if (result === 'closed') return options.error_callback({type:'popup_closed'});
         if (result === 'denied') return options.callback({error:'access_denied'});
         const granted = scope.split(' ').filter(s => !result || !s.endsWith(result));
-        const complete = () => options.callback({access_token:'fixture',expires_in:3600,scope:granted.join(' ')});
+        const complete = () => options.callback({
+          access_token:'fixture',expires_in:result === 'short' ? 20 : 3600,scope:granted.join(' ')
+        });
         if (result === 'delayed') window.finishConsent = complete;
         else complete();
       }};
@@ -53,6 +55,7 @@ export async function checkLogin({page,origin,reads}) {
     assert.equal(await photo.isVisible(),false);
     assert.equal(reads.profile,before);
   };
+  await page.clock.install();
   await page.goto(origin);
   await readOnly();
   await logout.click();
@@ -88,6 +91,7 @@ export async function checkLogin({page,origin,reads}) {
     await consent(missing);
     await login.click();
     await verifyCleared();
+    assert.match(await page.locator('#notice').innerText(),/雲端硬碟檔案資訊和試算表/);
     assert.equal(reads.report,before);
   }
   await photo.check();
@@ -102,9 +106,19 @@ export async function checkLogin({page,origin,reads}) {
   await logout.click();
   await verifyCleared();
   await photo.check();
+  // Let the published assets finish before navigating or disposing their request context.
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await login.waitFor();
   await verifyCleared();
+  for (const [result,seconds] of [['short',20],['',15*60]]) {
+    await consent(result);
+    await readOnly();
+    await page.clock.fastForward(seconds*1000);
+    await verifyCleared();
+    assert.match(await page.locator('#notice').innerText(),/登入已到期/);
+  }
   await readOnly();
   await logout.click();
+  await page.waitForLoadState('networkidle');
 }

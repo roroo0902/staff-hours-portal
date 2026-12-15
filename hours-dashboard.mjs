@@ -276,6 +276,13 @@ function detailsList(row) {
   ]);
 }
 
+const missingPunchReason = '上下班打卡不完整';
+
+// Single missing punches already have shift links and a weekly explanation.
+function hasDailyError(day) {
+  return Boolean(day.review && day.review !== missingPunchReason);
+}
+
 export function withMonthlyLeave(row, period) {
   const match = /^(\d{4}\/\d{2})\/01\s*～\s*(\d{4}\/\d{2}\/\d{2})$/.exec(period);
   const month = match?.[1], cutoff = match?.[2];
@@ -351,14 +358,16 @@ export function withMonthlyLeave(row, period) {
     const missingPunch = row.dailyAttendance?.find(day => day.date >= week.start && day.date <= week.end &&
       (day.review || day.shifts.some(([start, end]) => Boolean(start) !== Boolean(end))));
     if (!week.gap || week.hoursUnderReview || /待|缺|暫|未/.test(week.status) || missingPunch) {
-      const reviewReason = missingPunch ? shortDate(missingPunch.date) + ' ' + (missingPunch.review || '上下班打卡不完整') + '。'
+      const reviewReason = missingPunch ? shortDate(missingPunch.date) + ' ' + (missingPunch.review || missingPunchReason) + '。'
         : row.dailyNotice ? row.dailyNotice + '。'
         : /待|缺|暫|未/.test(week.status) ? week.status : '排班或打卡資料待核對。';
       return { ...week, difference: null, gap: null, leaveGap: null, reviewReason };
     }
     return { ...week, leaveGap: weeklyLeaveGap(week, onlyMonthlyTotals ? null : entries, through) };
   });
-  return { ...row, monthlyHistory, weeks, gap, preLeaveGap, leaveSeconds: entries ? leaveSeconds : null,
+  const flagged = row.dailyAttendance?.find(hasDailyError);
+  const monthlyReview = row.dailyNotice || (flagged ? shortDate(flagged.date) + ' ' + flagged.review : '');
+  return { ...row, monthlyHistory, monthlyReview, weeks, gap, preLeaveGap, leaveSeconds: entries ? leaveSeconds : null,
     appliedLeaveSeconds, leaveIncomplete: incomplete,
     annualSecondsPerDay, leavePendingReason: incomplete ? (missingAgreement ? '待填約定工時' : pendingLeaveTime) : '' };
 }
@@ -472,11 +481,9 @@ function monthlyCard(row, overtime, stage) {
   const gap = node('section', null, 'work-gap');
   const gapValue = node('p', null, 'work-gap-value');
   gap.append(node('h3', '本月排班缺口'), gapValue);
-  const flagged = row.dailyAttendance?.find(day => day.review);
-  if (row.dailyNotice || flagged) {
+  if (row.monthlyReview) {
     gapValue.append(node('strong', '工時待核對', 'work-gap-pending'));
-    const detail = row.dailyNotice || flagged.date.slice(5) + ' ' + flagged.review;
-    gap.append(node('p', detail, 'work-gap-note'));
+    gap.append(node('p', row.monthlyReview, 'work-gap-note'));
     if (row.leaveIncomplete) gap.append(node('p', row.leavePendingReason, 'work-gap-note'));
   } else if (row.leaveIncomplete) {
     gapValue.append(node('strong', row.leavePendingReason, 'work-gap-pending'));
@@ -753,7 +760,7 @@ export function renderDashboard(host, data, isActive, schedule) {
       }
       if (row.dailyNotice) add(row.dailyNotice);
       for (const day of row.dailyAttendance ?? []) {
-        if (day.review && day.review !== '上下班打卡不完整') add(shortDate(day.date) + ' ' + day.review, day.date, '出勤項目');
+        if (hasDailyError(day)) add(shortDate(day.date) + ' ' + day.review, day.date, '出勤項目');
         day.shifts.forEach(([start, end], index) => {
           if (Boolean(start) === Boolean(end)) return;
           const shift = shiftNames[index];

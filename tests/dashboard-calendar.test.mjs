@@ -37,6 +37,25 @@ test('conflicting dates for the same week across employees are rejected', () => 
 
 const gapRow = {gap:{hours:10,seconds:36000,estimated:false}};
 const period = '2026/11/01 ～ 2026/11/22';
+
+test('單邊缺卡留在週次及逐日定位，月摘要仍保留未知的缺口', () => {
+  const missing = {date:'2026/11/02', shifts:[['08:00','']], review:'上下班打卡不完整'};
+  const row = {gap:null, dailyAttendance:[missing], weeks:[{start:'2026/11/02', end:'2026/11/08', gap:null}]};
+  const output = withMonthlyLeave(row, period);
+  assert.equal(output.monthlyReview,'');
+  assert.equal(output.gap,null);
+  assert.equal(output.weeks[0].reviewReason,'11/02 上下班打卡不完整。');
+  assert.equal(output.dailyAttendance[0].review,missing.review);
+});
+
+test('月摘要略過單邊缺卡後仍提示真正的打卡錯誤與加總異常', () => {
+  const missing = {date:'2026/11/02', shifts:[['','12:00']], review:'上下班打卡不完整'};
+  const invalid = {date:'2026/11/03', shifts:[['18:30','18:30']], review:'上下班時間異常'};
+  const row = {gap:null, dailyAttendance:[missing,invalid]};
+  assert.equal(withMonthlyLeave(row,period).monthlyReview,'11/03 上下班時間異常');
+  const mismatch = {gap:null, dailyNotice:'逐日打卡加總與月報不符'};
+  assert.equal(withMonthlyLeave(mismatch,period).monthlyReview,mismatch.dailyNotice);
+});
 const leave = (date, minutes, category = '特休', status = '已登錄') => ({date, minutes, category, status});
 const history = (entries, days = {特休:0}) => [{month:'2026/11', days, entries}];
 
